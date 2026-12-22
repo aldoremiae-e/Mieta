@@ -252,8 +252,11 @@ main {
 .btn-full { width: 100%; }
 .presets {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
+}
+@media (min-width: 640px) {
+  .presets { grid-template-columns: repeat(4, 1fr); }
 }
 .preset {
   min-height: 62px;
@@ -546,7 +549,15 @@ label.s input[type=range] {
           <button class="preset" data-preset="natural" aria-pressed="true"><span class="pi">🌿</span>자연스럽게<small>기본 추천</small></button>
           <button class="preset" data-preset="vivid" aria-pressed="false"><span class="pi">🪸</span>선명하게<small>또렷·생기</small></button>
           <button class="preset" data-preset="clear" aria-pressed="false"><span class="pi">💎</span>맑은 바다<small>안개 제거↑</small></button>
+          <button class="preset" data-preset="cobalt" aria-pressed="false"><span class="pi">🌊</span>딥 블루<small>코발트·선명</small></button>
         </div>
+        <label class="toggle" style="margin-top:10px;">
+          <input type="checkbox" id="person-on">
+          <span>
+            <strong>🧑 자동 사람·피부 보정</strong>
+            <small id="person-note">사람 영역만 자동으로 따서 따뜻한 피부톤으로 살려요 (원본 패턴 유지)</small>
+          </span>
+        </label>
 
         <div class="btn-row" style="margin-top:14px;">
           <label class="btn" style="cursor:pointer;">📁 사진 바꾸기<input id="file2" type="file" accept="image/*" multiple hidden></label>
@@ -640,7 +651,7 @@ label.s input[type=range] {
 
 <script>
 const $ = id => document.getElementById(id);
-const G = ['dh', 'auto', 'exp', 'con', 'temp', 'tint', 'vib', 'haze', 'sharp', 'blue'];
+const G = ['dh', 'auto', 'exp', 'con', 'temp', 'tint', 'vib', 'haze', 'sharp', 'blue', 'cobalt', 'person'];
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const soft = x => x < 0 ? 0 : x > 0.9 ? 0.9 + 0.1 * (1 - Math.exp((0.9 - x) / 0.1)) : x;
 const mk = () => document.createElement('canvas');
@@ -669,6 +680,8 @@ const SLIDERS = [
   ['haze', '국소 선명도', 25, 0],
   ['sharp', '윤곽 또렷하게', 25, 0],
   ['blue', '바다 파랑 줄이기', 0, 0],
+  ['cobalt', '코발트 딥 블루', 0, 0],
+  ['person', '피부톤 살리기', 65, 0],
 ];
 
 for (const [key, label, def, min] of SLIDERS) {
@@ -870,6 +883,8 @@ function recommendParams(stats, local, preset = 'natural') {
     haze: 22,
     sharp: 32,
     blue: 4,
+    cobalt: 0,
+    person: 65,
   };
   if (preset === 'vivid') {
     p.dh = Math.min(82, p.dh + 10);
@@ -885,13 +900,26 @@ function recommendParams(stats, local, preset = 'natural') {
     p.con = 12;
     p.blue = 18;
     p.sharp = 40;
+  } else if (preset === 'cobalt') {
+    p.dh = Math.min(82, Math.max(72, p.dh + 18));
+    p.auto = Math.min(28, Math.max(8, p.auto));
+    p.exp = 8;
+    p.con = 16;
+    p.temp = 0;
+    p.tint = 0;
+    p.vib = 22;
+    p.haze = 34;
+    p.sharp = 36;
+    p.blue = 0;
+    p.cobalt = 85;
+    p.person = 70;
   }
   return p;
 }
 
 // 순수 보정 함수 (전역 상태 의존 없음)
 function processImage(im, params, stats, local, options = {}) {
-  const { top = 0, fullH = im.height, flat = false } = options;
+  const { top = 0, fullH = im.height, flat = false, personMask = null } = options;
   const P = {};
   for (const k of G) P[k] = (params[k] ?? 0) / 100;
 
@@ -929,13 +957,20 @@ function processImage(im, params, stats, local, options = {}) {
     if (D && P.dh > 0) {
       const px = (i / 4) % W, py = (i / 4 / W) | 0;
       const vLocal = flat ? D.m : sample(px, py + top, D);
-      tVal = Math.max(0.4, 1 - P.dh * vLocal);
+      tVal = Math.max(P.cobalt > 0.1 ? 0.28 : 0.4, 1 - P.dh * vLocal);
       const lift = (x, c) => {
         x = clamp((x - D.A[c]) / tVal + D.A[c], 0, 1);
         const y = 0.35 * (x - D.lo[c]) / Math.max(0.3, D.hi[c] - D.lo[c]) + 0.65 * (x - lm) / Math.max(0.3, hm - lm);
         return x + (clamp(y, 0, 1) - x) * dhK;
       };
-      r = lift(r, 0); g = lift(g, 1); b = lift(b, 2);
+      const nr0 = lift(r, 0), ng0 = lift(g, 1), nb0 = lift(b, 2);
+      // 밝은 수면 하이라이트에서 연보라/마젠타 끼는 현상 방지
+      if (P.cobalt > 0.05 && nb0 > ng0 && nr0 > ng0 * 0.85 && (r < g * 0.88)) {
+        r = Math.min(nr0, ng0 * 0.86);
+      } else {
+        r = nr0;
+      }
+      g = ng0; b = nb0;
     }
 
     if (!flat) {
@@ -954,6 +989,43 @@ function processImage(im, params, stats, local, options = {}) {
     r = ((r * gr - lo) / range * (1 + P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
     g = ((g * gg - lo) / range * (1 - P.tint * 0.18) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
     b = ((b * gb - lo) / range * (1 - P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
+
+    // 코발트 딥 블루 & 산호 암부 디테일 리프트 (패턴·윤곽 100% 보존)
+    if (P.cobalt > 0) {
+      const cK = P.cobalt;
+      const cyanBias = clamp((g - r) * 2.2, 0, 1);
+      const blueDom = clamp((b - r) * 2.0, 0, 1);
+      const wm = cyanBias * blueDom * cK;
+      r *= (1 - 0.15 * wm);
+      g *= (1 - 0.06 * wm);
+      b = clamp(b * (1 + 0.18 * wm), 0, 1);
+      const lc = r * 0.3 + g * 0.59 + b * 0.11;
+      if (lc < 0.40) {
+        const lw = Math.pow((0.40 - lc) / 0.40, 1.35) * 0.08 * cK;
+        r += lw * 0.85; g += lw * 0.96; b += lw * 1.08;
+      }
+      // 미세 S-커브 대비
+      r = clamp(r + 0.10 * cK * (r - 0.5) * (1 - Math.abs(2 * r - 1)), 0, 1);
+      g = clamp(g + 0.10 * cK * (g - 0.5) * (1 - Math.abs(2 * g - 1)), 0, 1);
+      b = clamp(b + 0.10 * cK * (b - 0.5) * (1 - Math.abs(2 * b - 1)), 0, 1);
+    }
+
+    // 자동 사람 마스크 영역 내 피부톤·밝기 복원 (파란 수영복·어두운 핀 보호)
+    if (!flat && personMask && P.person > 0) {
+      const px = (i / 4) % W, py = (i / 4 / W) | 0;
+      const pm = sample(px, py + top, personMask);
+      if (pm > 0.02) {
+        const lp = clamp(r * 0.3 + g * 0.59 + b * 0.11, 0, 1);
+        const notTooDark = clamp((lp - 0.08) / 0.16, 0, 1);
+        const notBlueSuit = clamp(1 - Math.max(0, (b - g) - 0.12) * 3.8, 0.25, 1);
+        const sw = pm * P.person * notTooDark;
+        // 피부톤 따뜻한 살구빛 복원 + 은은한 밝기 업
+        const warmth = sw * notBlueSuit;
+        r = clamp(r + warmth * (0.14 + Math.max(0, g - r) * 0.48), 0, 1);
+        g = clamp(g + warmth * 0.065, 0, 1);
+        b = clamp(b - warmth * 0.05 + sw * 0.015, 0, 1);
+      }
+    }
 
     const L = r * 0.3 + g * 0.59 + b * 0.11;
     const sat = Math.min(1, Math.max(r, g, b) - Math.min(r, g, b));
@@ -984,12 +1056,92 @@ function setSplitVar(stageId, ratio) {
   $(stageId).style.setProperty('--split', (ratio * 100).toFixed(2) + '%');
 }
 
+let segPromise = null;
+async function getSegmenter() {
+  if (!segPromise) {
+    segPromise = (async () => {
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const { FilesetResolver, ImageSegmenter } = vision;
+      const fileset = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
+      return await ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite',
+          delegate: 'CPU',
+        },
+        runningMode: 'IMAGE',
+        outputCategoryMask: false,
+        outputConfidenceMasks: true,
+      });
+    })().catch(err => {
+      segPromise = null;
+      throw err;
+    });
+  }
+  return segPromise;
+}
+
+async function ensurePersonMask(it) {
+  if (it.personMask) return it.personMask;
+  const note = $('person-note');
+  if (note) note.textContent = '사람 인식 모델 불러오는 중... (첫 회 1~2초)';
+  try {
+    const seg = await getSegmenter();
+    const c = mk();
+    const k = Math.min(1, 512 / Math.max(it.img.width, it.img.height));
+    const mw = c.width = Math.max(16, Math.round(it.img.width * k));
+    const mh = c.height = Math.max(16, Math.round(it.img.height * k));
+    const cx = c.getContext('2d');
+    cx.drawImage(it.img, 0, 0, mw, mh);
+    const res = seg.segment(c);
+    const masks = res?.confidenceMasks;
+    if (!masks || !masks.length) {
+      if (note) note.textContent = '이 사진에서는 사람을 찾지 못했어요.';
+      return null;
+    }
+    const raw = masks[0].getAsFloat32Array();
+    // selfie_segmenter 단일 마스크는 보통 배경(0)/사람(1) 또는 반대로 나올 수 있어
+    // 테두리 평균으로 사람/배경 방향을 자동 판별
+    let borderSum = 0, borderCnt = 0;
+    for (let x = 0; x < mw; x++) {
+      borderSum += raw[x] + raw[(mh - 1) * mw + x];
+      borderCnt += 2;
+    }
+    for (let y = 0; y < mh; y++) {
+      borderSum += raw[y * mw] + raw[y * mw + (mw - 1)];
+      borderCnt += 2;
+    }
+    const invert = (borderSum / Math.max(1, borderCnt)) > 0.55;
+    const f = new Float32Array(mw * mh);
+    let area = 0;
+    for (let i = 0; i < mw * mh; i++) {
+      const v = clamp(invert ? 1 - raw[i] : raw[i], 0, 1);
+      f[i] = v > 0.15 ? clamp((v - 0.15) / 0.7, 0, 1) : 0;
+      area += f[i];
+    }
+    for (const m of masks) m.close();
+    const ratio = area / (mw * mh);
+    if (ratio < 0.002) {
+      if (note) note.textContent = '사람이 너무 작거나 배경과 구분이 어려워요.';
+      return null;
+    }
+    const smooth = boxMean(f, mw, mh, 3);
+    it.personMask = { w: mw, h: mh, v: smooth };
+    if (note) note.textContent = `사람 영역 자동 인식 완료! (${(ratio * 100).toFixed(1)}%)`;
+    return it.personMask;
+  } catch (err) {
+    console.warn('person segment failed', err);
+    if (note) note.textContent = '외부 모델 로딩이 막힌 환경이에요. 공개 링크에서 켜 주세요.';
+    return null;
+  }
+}
+
 function renderPhoto() {
   pending = false;
   const it = currentItem();
   if (!it || !it.srcIm) return;
   const edited = new ImageData(new Uint8ClampedArray(it.srcIm.data), it.srcIm.width, it.srcIm.height);
-  processImage(edited, it.params, it.stats, it.local, { top: 0, fullH: edited.height });
+  const useMask = $('person-on').checked ? (it.personMask || null) : null;
+  processImage(edited, it.params, it.stats, it.local, { top: 0, fullH: edited.height, personMask: useMask });
   vx.putImageData(edited, 0, 0);
   setSplitVar('photo-stage', splitRatio);
 }
@@ -1025,6 +1177,13 @@ async function showPhoto(idx) {
     $('photo-empty').hidden = true;
     $('photo-work').hidden = false;
     renderPhoto();
+    if ($('person-on').checked && !it.personMask) {
+      ensurePersonMask(it).then(m => { if (m && currentItem() === it) renderPhoto(); });
+    } else if ($('person-note')) {
+      $('person-note').textContent = it.personMask
+        ? '사람 영역 자동 인식됨 (스위치로 켜고 끌 수 있어요)'
+        : '사람 영역만 자동으로 따서 따뜻한 피부톤으로 살려요 (원본 패턴 유지)';
+    }
     say(`${it.file.name} (${img.width}×${img.height}) · ${idx + 1} / ${list.length}`);
   } catch (e) {
     say(`${it.file.name} 파일을 열 수 없어요. JPEG나 PNG로 바꿔주세요.`);
@@ -1086,6 +1245,20 @@ $('photo-presets').onclick = e => {
   syncSliders(it.params);
   markPreset('photo-presets', 'data-preset', preset);
   clearReadyPhotoLink();
+  queueRender();
+};
+
+$('person-on').onchange = async () => {
+  clearReadyPhotoLink();
+  const it = currentItem();
+  if (!it) return;
+  if ($('person-on').checked) {
+    if (!it.personMask) {
+      await ensurePersonMask(it);
+    }
+  } else if ($('person-note')) {
+    $('person-note').textContent = '사람 영역만 자동으로 따서 따뜻한 피부톤으로 살려요 (원본 패턴 유지)';
+  }
   queueRender();
 };
 
@@ -1153,6 +1326,11 @@ async function exportPhoto(it) {
     local = it.local = buildLocalMap(img, W, H);
   }
   const params = it.params || recommendParams(stats, local, it.preset || 'natural');
+  let personMask = null;
+  if ($('person-on').checked) {
+    if (!it.img) it.img = img;
+    personMask = it.personMask || await ensurePersonMask(it);
+  }
   const full = big ? null : Object.assign(mk(), { width: W, height: H });
   const c = mk(), x = c.getContext('2d', { willReadFrequently: true });
   let writer, done;
@@ -1168,7 +1346,7 @@ async function exportPhoto(it) {
     c.width = W; c.height = h;
     x.drawImage(img, 0, t, W, h, 0, 0, W, h);
     const im = x.getImageData(0, 0, W, h);
-    processImage(im, params, stats, local, { top: t, fullH: H });
+    processImage(im, params, stats, local, { top: t, fullH: H, personMask });
     if (big) {
       const row = new Uint8Array(rows * (W * 3 + 1));
       let q = 0;
