@@ -287,6 +287,50 @@ main {
   color: var(--ink-2);
   margin-top: 2px;
 }
+.photo-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.photo-tools .btn {
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  border-radius: 10px;
+}
+.photo-tools .btn-del {
+  color: var(--coral);
+  border-color: rgba(212, 82, 51, 0.28);
+}
+.toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.toggle input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  accent-color: var(--sea);
+}
+.toggle span strong {
+  display: block;
+  font-size: 13.5px;
+}
+.toggle span small {
+  display: block;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  margin-top: 2px;
+  line-height: 1.4;
+}
 .preset[aria-pressed="true"] {
   border-color: var(--sea);
   background: var(--sea-soft);
@@ -541,6 +585,11 @@ label.s input[type=range] {
         <p class="hint">사진 위를 좌우로 밀어 원본과 비교해 보세요</p>
         <div class="thumbs" id="thumbs" hidden></div>
         <p class="status" id="msg" role="status"></p>
+        <div class="photo-tools">
+          <label class="btn" style="cursor:pointer;">➕ 추가<input id="file-add" type="file" accept="image/*" multiple hidden></label>
+          <button class="btn btn-del" id="del-photo" type="button">🗑 빼기</button>
+          <label class="btn" style="cursor:pointer;">📁 새로 고르기<input id="file2" type="file" accept="image/*" multiple hidden></label>
+        </div>
       </div>
 
       <div class="card">
@@ -560,13 +609,10 @@ label.s input[type=range] {
         </label>
 
         <div class="btn-row" style="margin-top:14px;">
-          <label class="btn" style="cursor:pointer;">📁 사진 바꾸기<input id="file2" type="file" accept="image/*" multiple hidden></label>
-          <button class="btn" id="apply-all" hidden>🪄 전체 적용</button>
-        </div>
-        <div class="btn-row">
           <button class="btn btn-primary" id="save">💾 이 사진 저장</button>
           <button class="btn btn-sea" id="all" hidden>📚 전체 준비</button>
         </div>
+        <button class="btn btn-full" id="apply-all" hidden style="margin-top:8px;">🪄 이 스타일 전체 적용</button>
         <a class="btn btn-primary btn-full" id="save-ready" style="margin-top:8px;text-decoration:none;" hidden>⬇️ 눌러서 저장 / 사진첩 보내기</a>
         <div id="multi-save-box" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px;">
           <button class="btn btn-primary btn-full" id="share-all-btn" hidden>📲 전체 한 번에 사진첩 저장</button>
@@ -1219,10 +1265,7 @@ function updatePhotoUI() {
   }
 }
 
-async function handlePhotoFiles(files) {
-  if (!files?.length || busy) return;
-  for (const it of list) if (it.thumbUrl) URL.revokeObjectURL(it.thumbUrl);
-  list = [...files].map(file => ({ file, thumbUrl: URL.createObjectURL(file) }));
+function rebuildThumbs() {
   $('thumbs').innerHTML = '';
   list.forEach((it, i) => {
     const im = document.createElement('img');
@@ -1231,11 +1274,47 @@ async function handlePhotoFiles(files) {
     im.onclick = () => showPhoto(i);
     $('thumbs').append(im);
   });
+}
+
+async function handlePhotoFiles(files) {
+  if (!files?.length || busy) return;
+  for (const it of list) if (it.thumbUrl) URL.revokeObjectURL(it.thumbUrl);
+  list = [...files].map(file => ({ file, thumbUrl: URL.createObjectURL(file) }));
+  rebuildThumbs();
   await showPhoto(0);
 }
 
-$('file').onchange = e => handlePhotoFiles(e.target.files);
-$('file2').onchange = e => handlePhotoFiles(e.target.files);
+async function appendPhotoFiles(files) {
+  if (!files?.length || busy) return;
+  const startIdx = list.length;
+  for (const file of [...files]) {
+    list.push({ file, thumbUrl: URL.createObjectURL(file) });
+  }
+  rebuildThumbs();
+  await showPhoto(startIdx);
+}
+
+async function removeCurrentPhoto() {
+  if (!list.length || busy) return;
+  const [removed] = list.splice(cur, 1);
+  if (removed?.thumbUrl) URL.revokeObjectURL(removed.thumbUrl);
+  clearReadyPhotoLink();
+  if (!list.length) {
+    cur = 0;
+    $('thumbs').innerHTML = '';
+    $('photo-work').hidden = true;
+    $('photo-empty').hidden = false;
+    $('msg').textContent = '';
+    return;
+  }
+  rebuildThumbs();
+  await showPhoto(Math.min(cur, list.length - 1));
+}
+
+$('file').onchange = e => { handlePhotoFiles(e.target.files); e.target.value = ''; };
+$('file2').onchange = e => { handlePhotoFiles(e.target.files); e.target.value = ''; };
+$('file-add').onchange = e => { appendPhotoFiles(e.target.files); e.target.value = ''; };
+$('del-photo').onclick = removeCurrentPhoto;
 $('prev').onclick = () => showPhoto(cur - 1);
 $('next').onclick = () => showPhoto(cur + 1);
 
