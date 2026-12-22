@@ -912,7 +912,7 @@ function recommendParams(stats, local, preset = 'natural') {
     p.sharp = 36;
     p.blue = 0;
     p.cobalt = 85;
-    p.person = 70;
+    p.person = 92;
   }
   return p;
 }
@@ -964,9 +964,10 @@ function processImage(im, params, stats, local, options = {}) {
         return x + (clamp(y, 0, 1) - x) * dhK;
       };
       const nr0 = lift(r, 0), ng0 = lift(g, 1), nb0 = lift(b, 2);
-      // 밝은 수면 하이라이트에서 연보라/마젠타 끼는 현상 방지
-      if (P.cobalt > 0.05 && nb0 > ng0 && nr0 > ng0 * 0.85 && (r < g * 0.88)) {
-        r = Math.min(nr0, ng0 * 0.86);
+      // 밝은 수면 하이라이트에서 연보라/마젠타 끼는 현상 원천 차단
+      const origWasCyanWater = (b > g * 0.96 && r < g * 0.90);
+      if (P.cobalt > 0.05 && origWasCyanWater && nb0 > ng0) {
+        r = Math.min(nr0, ng0 * 0.72);
       } else {
         r = nr0;
       }
@@ -985,18 +986,23 @@ function processImage(im, params, stats, local, options = {}) {
       det = ((L0 - sample(px, py + top, local)) * P.haze * 0.9 + (L0 - nb) * P.sharp * 1.2) / Math.sqrt(tVal);
     }
 
+    const pmVal = (!flat && personMask && P.person > 0)
+      ? sample((i / 4) % W, ((i / 4 / W) | 0) + top, personMask)
+      : 0;
+
     r += comp * (1 - r) * g;
     r = ((r * gr - lo) / range * (1 + P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
     g = ((g * gg - lo) / range * (1 - P.tint * 0.18) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
     b = ((b * gb - lo) / range * (1 - P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
 
-    // 코발트 딥 블루 & 산호 암부 디테일 리프트 (패턴·윤곽 100% 보존)
+    // 코발트 딥 블루 & 산호 암부 디테일 리프트 (사람 영역 안쪽은 피부색 보호)
     if (P.cobalt > 0) {
       const cK = P.cobalt;
+      const waterWeight = 1 - pmVal * 0.92;
       const cyanBias = clamp((g - r) * 2.2, 0, 1);
       const blueDom = clamp((b - r) * 2.0, 0, 1);
-      const wm = cyanBias * blueDom * cK;
-      r *= (1 - 0.15 * wm);
+      const wm = cyanBias * blueDom * cK * waterWeight;
+      r *= (1 - 0.16 * wm);
       g *= (1 - 0.06 * wm);
       b = clamp(b * (1 + 0.18 * wm), 0, 1);
       const lc = r * 0.3 + g * 0.59 + b * 0.11;
@@ -1010,21 +1016,20 @@ function processImage(im, params, stats, local, options = {}) {
       b = clamp(b + 0.10 * cK * (b - 0.5) * (1 - Math.abs(2 * b - 1)), 0, 1);
     }
 
-    // 자동 사람 마스크 영역 내 피부톤·밝기 복원 (파란 수영복·어두운 핀 보호)
-    if (!flat && personMask && P.person > 0) {
-      const px = (i / 4) % W, py = (i / 4 / W) | 0;
-      const pm = sample(px, py + top, personMask);
-      if (pm > 0.02) {
-        const lp = clamp(r * 0.3 + g * 0.59 + b * 0.11, 0, 1);
-        const notTooDark = clamp((lp - 0.08) / 0.16, 0, 1);
-        const notBlueSuit = clamp(1 - Math.max(0, (b - g) - 0.12) * 3.8, 0.25, 1);
-        const sw = pm * P.person * notTooDark;
-        // 피부톤 따뜻한 살구빛 복원 + 은은한 밝기 업
-        const warmth = sw * notBlueSuit;
-        r = clamp(r + warmth * (0.14 + Math.max(0, g - r) * 0.48), 0, 1);
-        g = clamp(g + warmth * 0.065, 0, 1);
-        b = clamp(b - warmth * 0.05 + sw * 0.015, 0, 1);
-      }
+    // 자동 사람 마스크 영역 내 수중 적색 감쇠 정밀 복원 (머리카락·검은 핀 보호)
+    if (pmVal > 0.02) {
+      const lp = clamp(r * 0.3 + g * 0.59 + b * 0.11, 0, 1);
+      const notTooDark = clamp((lp - 0.09) / 0.15, 0, 1);
+      const sw = clamp(pmVal * P.person * notTooDark, 0, 1);
+      // 수심으로 죽어 버린 R을 G 수준(0.95~1.05배)까지 과감하게 되살리고
+      // 과한 파랑·청록 막을 중화해 자연스러운 살구빛 피부톤 복원
+      const targetR = clamp(Math.max(r, g * 0.98 + 0.03), 0, 1);
+      const targetG = clamp(g * 1.06 + 0.025, 0, 1);
+      const targetB = clamp(Math.min(b, g * 1.02 + 0.02), 0, 1);
+      const mix = clamp(sw * 0.92, 0, 0.92);
+      r = r + (targetR - r) * mix;
+      g = g + (targetG - g) * (mix * 0.72);
+      b = b + (targetB - b) * (mix * 0.78);
     }
 
     const L = r * 0.3 + g * 0.59 + b * 0.11;
