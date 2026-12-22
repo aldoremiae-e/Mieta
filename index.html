@@ -1548,12 +1548,13 @@ function applyLocalPaint(im, it, options = {}) {
       const brightGuard = clamp((0.52 - lum) / 0.16, 0, 1); // 밝은 바다 배경/수면 차단
       const wSkin = ms * power * darkGuard * brightGuard * inBody;
       if (wSkin > 0.005) {
-        const sg = clamp(gSmooth[p] * (1 + 0.22 * wSkin), 0, 1);
-        const tr = clamp(sg * 1.07 + 0.032, 0, 1);
-        const tb = clamp(sg * 0.90, 0, 1);
-        r = clamp(r * (1 - wSkin) + (tr + gDet) * wSkin, 0, 1);
-        g = clamp(g * (1 - wSkin * 0.62) + (sg + gDet) * (wSkin * 0.62), 0, 1);
-        b = clamp(b * (1 - wSkin * 0.68) + (tb + gDet) * (wSkin * 0.68), 0, 1);
+        const sg = clamp(gSmooth[p] * (1 + 0.14 * wSkin), 0, 1);
+        // 빨간 형광펜 느낌 0%! IMG_3262 실측(R≈G≈B 중립 자연 피부)에 맞춰 물빛만 중화
+        const tr = clamp(sg * 0.97, 0, 1);
+        const tb = clamp(sg * 0.99, 0, 1);
+        r = clamp(r * (1 - wSkin * 0.85) + (tr + gDet) * (wSkin * 0.85), 0, 1);
+        g = clamp(g * (1 - wSkin * 0.45) + (sg + gDet) * (wSkin * 0.45), 0, 1);
+        b = clamp(b * (1 - wSkin * 0.60) + (tb + gDet) * (wSkin * 0.60), 0, 1);
       }
     }
 
