@@ -328,6 +328,73 @@ main {
   line-height: 1.4;
   color: var(--ink-2);
 }
+.paint-box {
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.paint-box > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 11px 12px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 44px;
+}
+.paint-box > summary::-webkit-details-marker { display: none; }
+.paint-inner {
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--line);
+}
+.paint-tools {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 10px;
+}
+.paint-btn {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 10px;
+  min-height: 42px;
+  padding: 6px 4px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.1s, border-color 0.15s, background 0.15s;
+}
+.paint-btn:active { transform: scale(0.97); }
+.paint-btn[aria-pressed="true"] {
+  background: var(--sea);
+  color: #fff;
+  border-color: var(--sea);
+}
+.paint-btn.pop[aria-pressed="true"] {
+  background: var(--coral);
+  border-color: var(--coral);
+}
+.paint-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+.paint-actions .btn {
+  min-height: 36px;
+  font-size: 12px;
+  padding: 6px 8px;
+}
+.stage.painting { cursor: crosshair; touch-action: none; }
+.stage.painting .split-line { opacity: 0.25; }
 .preset[aria-pressed="true"] {
   border-color: var(--sea);
   background: var(--sea-soft);
@@ -601,6 +668,30 @@ label.s input[type=range] {
           <button class="btn btn-full depth-btn" id="depth-run" type="button" aria-pressed="false">🧭 AI 영역별 바다 색복원 (6클래스)</button>
           <p class="depth-note" id="depth-note">피부·머리·수영복·장비·바다·모래·산호를 각각 따로 보정해요! (무료 · 서버 전송 0% · 화질 손실 없음)</p>
         </div>
+
+        <details class="paint-box" id="paint-box">
+          <summary><span>🎨 손가락 부분 보정 (피부 · 수영복/장비)</span><span>▾</span></summary>
+          <div class="paint-inner">
+            <div class="paint-tools">
+              <button class="paint-btn" id="paint-skin" type="button" aria-pressed="false">🍑 피부 살리기</button>
+              <button class="paint-btn pop" id="paint-pop" type="button" aria-pressed="false">✨ 컬러 선명</button>
+              <button class="paint-btn" id="paint-erase" type="button" aria-pressed="false">🧽 지우개</button>
+            </div>
+            <div class="slider-row" style="margin-top:10px;">
+              <label for="paint-size"><span>붓 크기</span><output id="paint-size-v">34</output></label>
+              <input id="paint-size" type="range" min="10" max="90" value="34">
+            </div>
+            <div class="slider-row">
+              <label for="paint-power"><span>보정 강도</span><output id="paint-power-v">75</output></label>
+              <input id="paint-power" type="range" min="20" max="100" value="75">
+            </div>
+            <div class="paint-actions">
+              <button class="btn" id="paint-undo" type="button">↩ 되돌리기</button>
+              <button class="btn" id="paint-clear" type="button">전체 지우기</button>
+            </div>
+            <p class="depth-note" id="paint-note">위 버튼을 누르고 사진 위를 슥슥 문지르면 칠해져요! 같은 버튼을 다시 누르면 전후 비교 슬라이더로 돌아가요.</p>
+          </div>
+        </details>
 
         <div class="btn-row" style="margin-top:14px;">
           <button class="btn btn-primary" id="save">💾 이 사진 저장</button>
@@ -1371,6 +1462,119 @@ function applyDepthRestore(im, depthMap, B, options = {}) {
   }
 }
 
+// 손가락 부분 보정 마스크 (피부 살리기 + 컬러 선명 · 화질 손실 0% G채널 디테일 잠금)
+let paintMode = null; // null | 'skin' | 'pop' | 'erase'
+function ensurePaintMasks(it) {
+  if (!it.paint || it.paint.w !== it.srcIm.width || it.paint.h !== it.srcIm.height) {
+    const w = it.srcIm ? it.srcIm.width : 512;
+    const h = it.srcIm ? it.srcIm.height : 512;
+    const n = w * h;
+    it.paint = { w, h, skin: new Float32Array(n), pop: new Float32Array(n), hist: [] };
+  }
+  return it.paint;
+}
+function pushPaintUndo(it) {
+  const pm = ensurePaintMasks(it);
+  pm.hist.push({ skin: new Float32Array(pm.skin), pop: new Float32Array(pm.pop) });
+  if (pm.hist.length > 15) pm.hist.shift();
+}
+function stampPaint(it, rx, ry) {
+  const pm = ensurePaintMasks(it);
+  const mode = paintMode;
+  if (!mode) return;
+  const cx = rx * pm.w, cy = ry * pm.h;
+  const rad = Math.max(4, (+$('paint-size').value / 1000) * Math.max(pm.w, pm.h) * 1.45);
+  const r2 = rad * rad;
+  const x0 = Math.max(0, Math.floor(cx - rad)), x1 = Math.min(pm.w - 1, Math.ceil(cx + rad));
+  const y0 = Math.max(0, Math.floor(cy - rad)), y1 = Math.min(pm.h - 1, Math.ceil(cy + rad));
+  const target = mode === 'skin' ? pm.skin : mode === 'pop' ? pm.pop : null;
+  for (let y = y0; y <= y1; y++) {
+    const dy = y - cy, dy2 = dy * dy, row = y * pm.w;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx, d2 = dx * dx + dy2;
+      if (d2 > r2) continue;
+      const fall = Math.pow(1 - Math.sqrt(d2) / rad, 1.35);
+      const idx = row + x;
+      if (mode === 'erase') {
+        pm.skin[idx] = Math.max(0, pm.skin[idx] - fall * 0.9);
+        pm.pop[idx] = Math.max(0, pm.pop[idx] - fall * 0.9);
+      } else {
+        target[idx] = Math.min(1, target[idx] + fall * 0.55);
+      }
+    }
+  }
+}
+function applyLocalPaint(im, it, options = {}) {
+  const pm = it && it.paint;
+  if (!pm) return;
+  const { top = 0, fullH = im.height } = options;
+  const power = (+$('paint-power').value || 75) / 100;
+  const d = im.data, W = im.width, H = im.height;
+  const sw = pm.w, sh = pm.h;
+  let hasAny = false;
+  for (let k = 0; k < pm.skin.length; k += 8) {
+    if (pm.skin[k] > 0.01 || pm.pop[k] > 0.01) { hasAny = true; break; }
+  }
+  if (!hasAny) return;
+  const samp = (arr, x, y) => {
+    const fx = clamp(x / W * sw - 0.5, 0, sw - 1.001);
+    const fy = clamp(y / fullH * sh - 0.5, 0, sh - 1.001);
+    const a = fx | 0, b = fy | 0, u = fx - a, t = fy - b, j = b * sw + a;
+    return (arr[j] * (1 - u) + arr[j + 1] * u) * (1 - t) + (arr[j + sw] * (1 - u) + arr[j + sw + 1] * u) * t;
+  };
+  const gRaw = new Float32Array(W * H);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) gRaw[p] = d[i + 1] / 255;
+  const gSmooth = featherMask(gRaw, W, H, 2);
+
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+    const px = p % W, py = (p / W) | 0;
+    const ms = samp(pm.skin, px, py + top);
+    const mp = samp(pm.pop, px, py + top);
+    if (ms < 0.01 && mp < 0.01) continue;
+
+    let r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+    const gDet = g - gSmooth[p];
+    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+    if (ms >= 0.01) {
+      const darkGuard = clamp((lum - 0.075) / 0.11, 0, 1);
+      const brightGuard = clamp((0.76 - lum) / 0.22, 0, 1);
+      const wSkin = ms * power * darkGuard * brightGuard;
+      if (wSkin > 0.005) {
+        const sg = clamp(gSmooth[p] * (1 + 0.22 * wSkin), 0, 1);
+        const tr = clamp(sg * 1.07 + 0.032, 0, 1);
+        const tb = clamp(sg * 0.90, 0, 1);
+        r = clamp(r * (1 - wSkin) + (tr + gDet) * wSkin, 0, 1);
+        g = clamp(g * (1 - wSkin * 0.62) + (sg + gDet) * (wSkin * 0.62), 0, 1);
+        b = clamp(b * (1 - wSkin * 0.68) + (tb + gDet) * (wSkin * 0.68), 0, 1);
+      }
+    }
+
+    if (mp >= 0.01) {
+      const wp = mp * power;
+      const l2 = 0.299 * r + 0.587 * g + 0.114 * b;
+      const satBoost = 1 + 0.65 * wp;
+      r = clamp(l2 + (r - l2) * satBoost, 0, 1);
+      g = clamp(l2 + (g - l2) * satBoost, 0, 1);
+      b = clamp(l2 + (b - l2) * satBoost, 0, 1);
+      const cr = 0.16 * wp;
+      r = clamp(r + cr * (r - 0.5) * (1 - Math.abs(2 * r - 1)), 0, 1);
+      g = clamp(g + cr * (g - 0.5) * (1 - Math.abs(2 * g - 1)), 0, 1);
+      b = clamp(b + cr * (b - 0.5) * (1 - Math.abs(2 * b - 1)), 0, 1);
+      if (Math.abs(gDet) > 0.01) {
+        const sh = gDet * 0.45 * wp;
+        r = clamp(r + sh, 0, 1);
+        g = clamp(g + sh, 0, 1);
+        b = clamp(b + sh, 0, 1);
+      }
+    }
+
+    d[i] = Math.round(r * 255);
+    d[i + 1] = Math.round(g * 255);
+    d[i + 2] = Math.round(b * 255);
+  }
+}
+
 function renderPhoto() {
   pending = false;
   const it = currentItem();
@@ -1381,6 +1585,7 @@ function renderPhoto() {
   } else {
     processImage(edited, it.params, it.stats, it.local, { top: 0, fullH: edited.height });
   }
+  applyLocalPaint(edited, it, { top: 0, fullH: edited.height });
   vx.putImageData(edited, 0, 0);
   setSplitVar('photo-stage', splitRatio);
 }
@@ -1578,7 +1783,47 @@ $('apply-all').onclick = () => {
   say(`모든 사진(${list.length}장)에 같은 스타일을 적용했어요.`);
 };
 
-// 전후 비교 슬라이더 인터랙션 (GPU clip-path + rAF 쓰로틀링)
+// 전후 비교 슬라이더 & 손가락 부분 보정 붓 인터랙션
+function setPaintMode(mode) {
+  paintMode = paintMode === mode ? null : mode;
+  $('paint-skin').setAttribute('aria-pressed', paintMode === 'skin');
+  $('paint-pop').setAttribute('aria-pressed', paintMode === 'pop');
+  $('paint-erase').setAttribute('aria-pressed', paintMode === 'erase');
+  $('photo-stage').classList.toggle('painting', !!paintMode);
+  const note = $('paint-note');
+  if (paintMode === 'skin') {
+    splitRatio = 0; setSplitVar('photo-stage', 0);
+    note.textContent = '🍑 피부 위를 슥슥 문질러 주세요! (완료 후 버튼 다시 눌러 비교)';
+  } else if (paintMode === 'pop') {
+    splitRatio = 0; setSplitVar('photo-stage', 0);
+    note.textContent = '✨ 수영복·마스크·오리발·산호 위를 문지르면 색이 살아나요!';
+  } else if (paintMode === 'erase') {
+    splitRatio = 0; setSplitVar('photo-stage', 0);
+    note.textContent = '🧽 지우고 싶은 곳을 문질러 주세요.';
+  } else {
+    note.textContent = '전후 비교 슬라이더 모드예요. 다시 버튼을 누르면 칠할 수 있어요.';
+  }
+}
+$('paint-skin').onclick = () => setPaintMode('skin');
+$('paint-pop').onclick = () => setPaintMode('pop');
+$('paint-erase').onclick = () => setPaintMode('erase');
+$('paint-size').oninput = e => { $('paint-size-v').textContent = e.target.value; };
+$('paint-power').oninput = e => { $('paint-power-v').textContent = e.target.value; clearReadyPhotoLink(); queueRender(); };
+$('paint-undo').onclick = () => {
+  const it = currentItem();
+  if (!it || !it.paint || !it.paint.hist.length) return;
+  const prev = it.paint.hist.pop();
+  it.paint.skin = prev.skin; it.paint.pop = prev.pop;
+  clearReadyPhotoLink(); queueRender();
+};
+$('paint-clear').onclick = () => {
+  const it = currentItem();
+  if (!it || !it.paint) return;
+  pushPaintUndo(it);
+  it.paint.skin.fill(0); it.paint.pop.fill(0);
+  clearReadyPhotoLink(); queueRender();
+};
+
 function bindSplit(stageId, onMove) {
   const st = $(stageId);
   let dragging = false, rafId = 0, lastRatio = 0.5;
@@ -1588,8 +1833,31 @@ function bindSplit(stageId, onMove) {
     lastRatio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
     if (!rafId) rafId = requestAnimationFrame(flush);
   };
-  st.onpointerdown = e => { dragging = true; st.setPointerCapture(e.pointerId); update(e); };
-  st.onpointermove = e => { if (dragging) update(e); };
+  st.onpointerdown = e => {
+    if (stageId === 'photo-stage' && paintMode) {
+      const it = currentItem();
+      if (!it || !it.srcIm) return;
+      dragging = true; st.setPointerCapture(e.pointerId);
+      pushPaintUndo(it);
+      const rect = st.getBoundingClientRect();
+      stampPaint(it, clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1), clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1));
+      clearReadyPhotoLink(); queueRender();
+      return;
+    }
+    dragging = true; st.setPointerCapture(e.pointerId); update(e);
+  };
+  st.onpointermove = e => {
+    if (!dragging) return;
+    if (stageId === 'photo-stage' && paintMode) {
+      const it = currentItem();
+      if (!it || !it.srcIm) return;
+      const rect = st.getBoundingClientRect();
+      stampPaint(it, clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1), clamp((e.clientY - rect.top) / Math.max(1, rect.height), 0, 1));
+      queueRender();
+      return;
+    }
+    update(e);
+  };
   st.onpointerup = st.onpointercancel = () => { dragging = false; };
 }
 bindSplit('photo-stage', r => {
@@ -1641,6 +1909,7 @@ async function exportPhoto(it) {
     } else {
       processImage(im, params, stats, local, { top: t, fullH: H });
     }
+    applyLocalPaint(im, it, { top: t, fullH: H });
     if (big) {
       const row = new Uint8Array(rows * (W * 3 + 1));
       let q = 0;
