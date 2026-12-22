@@ -1,0 +1,1600 @@
+<!doctype html>
+<html lang="ko" data-wide>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>미에타 · 수중 색보정</title>
+<meta name="description" content="見えた! 수중사진과 영상을 올리기만 하면 선명하고 예쁜 바다 색으로 자동으로 살려 드려요.">
+<style>
+:root {
+  --bg: #eef5f7;
+  --surface: #ffffff;
+  --surface-2: #f4f9fa;
+  --ink: #0d2630;
+  --ink-2: #4f6b75;
+  --sea: #0a7a8f;
+  --sea-dark: #064e63;
+  --sea-soft: rgba(10, 122, 143, 0.12);
+  --coral: #d45233;
+  --line: #d3e3e8;
+  --shadow: 0 8px 28px rgba(6, 44, 74, 0.08);
+  --radius: 18px;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #06141a;
+    --surface: #0d222b;
+    --surface-2: #122d38;
+    --ink: #e8f4f6;
+    --ink-2: #8fb0ba;
+    --sea: #4ac4d6;
+    --sea-dark: #2599ad;
+    --sea-soft: rgba(74, 196, 214, 0.14);
+    --coral: #ff8c70;
+    --line: #1f3f4b;
+    --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.55 "Pretendard", -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", system-ui, sans-serif;
+  padding: env(safe-area-inset-top, 0) 0 calc(28px + env(safe-area-inset-bottom, 0));
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 16px;
+}
+.hero {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(150deg, #0fb6c4 0%, #097494 48%, #073859 100%);
+  color: #fff;
+  border-radius: 26px;
+  padding: 28px 20px 30px;
+  text-align: center;
+  box-shadow: 0 14px 34px rgba(6, 52, 82, 0.22);
+  margin-bottom: 16px;
+}
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: -40% -20% auto;
+  height: 160%;
+  background: radial-gradient(circle at 30% 25%, rgba(255,255,255,0.22), transparent 46%),
+              radial-gradient(circle at 75% 15%, rgba(114, 244, 232, 0.25), transparent 40%);
+  pointer-events: none;
+}
+.hero::after {
+  content: "";
+  position: absolute;
+  left: -10%;
+  right: -10%;
+  bottom: -2px;
+  height: 18px;
+  background: var(--bg);
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  opacity: 0.92;
+  pointer-events: none;
+}
+.hero-kicker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 8px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: rgba(255, 255, 255, 0.95);
+}
+.hero h1 {
+  position: relative;
+  margin: 0;
+  font-size: 32px;
+  letter-spacing: -0.02em;
+  font-weight: 800;
+  text-shadow: 0 2px 12px rgba(0, 30, 50, 0.25);
+}
+.hero p {
+  position: relative;
+  margin: 8px 0 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.9);
+}
+.tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  background: var(--surface);
+  padding: 5px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  margin-bottom: 16px;
+}
+.tab {
+  min-height: 44px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.tab[aria-selected="true"] {
+  background: var(--sea);
+  color: #fff;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+  box-shadow: var(--shadow);
+  margin-bottom: 14px;
+}
+.layout {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+@media (min-width: 780px) {
+  .layout.has-media {
+    grid-template-columns: 1.35fr 1fr;
+    align-items: start;
+  }
+}
+.drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 185px;
+  padding: 28px 18px;
+  border: 2px dashed rgba(10, 122, 143, 0.45);
+  border-radius: 18px;
+  background: linear-gradient(180deg, var(--sea-soft), rgba(47, 212, 198, 0.06));
+  color: var(--sea);
+  text-align: center;
+  cursor: pointer;
+  transition: transform 0.14s, background 0.15s, border-color 0.15s;
+}
+.drop-icon {
+  font-size: 36px;
+  line-height: 1;
+  filter: drop-shadow(0 4px 10px rgba(10, 122, 143, 0.18));
+}
+.drop strong { font-size: 18px; letter-spacing: -0.01em; }
+.drop span { font-size: 13px; color: var(--ink-2); }
+.drop:active { transform: scale(0.99); }
+.drop.over { background: var(--sea); border-color: var(--sea); color: #fff; }
+.drop.over span { color: rgba(255,255,255,0.88); }
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s, opacity 0.15s;
+}
+.btn:active { transform: scale(0.98); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary {
+  background: var(--coral);
+  border-color: transparent;
+  color: #fff;
+}
+.btn-sea {
+  background: var(--sea);
+  border-color: transparent;
+  color: #fff;
+}
+.btn-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+.btn-row.three { grid-template-columns: 1fr 1fr 1fr; }
+.btn-full { width: 100%; }
+.presets {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.preset {
+  min-height: 62px;
+  padding: 10px 6px;
+  border-radius: 14px;
+  border: 1.5px solid var(--line);
+  background: var(--surface-2);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: center;
+  touch-action: manipulation;
+  transition: transform 0.1s, border-color 0.15s, background 0.15s, box-shadow 0.15s;
+}
+.preset:active { transform: scale(0.97); }
+.preset .pi {
+  display: block;
+  font-size: 18px;
+  line-height: 1.1;
+  margin-bottom: 3px;
+}
+.preset small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-2);
+  margin-top: 2px;
+}
+.preset[aria-pressed="true"] {
+  border-color: var(--sea);
+  background: var(--sea-soft);
+  color: var(--sea);
+  box-shadow: 0 4px 12px rgba(10, 122, 143, 0.12);
+}
+.preview-card {
+  position: sticky;
+  top: env(safe-area-inset-top, 0px);
+  z-index: 20;
+  padding: 10px 12px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px rgba(6, 44, 74, 0.14);
+}
+@media (min-width: 780px) {
+  .preview-card {
+    top: calc(12px + env(safe-area-inset-top, 0px));
+  }
+}
+.stage {
+  position: relative;
+  border-radius: 14px;
+  overflow: hidden;
+  background: #071920;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  cursor: ew-resize;
+  --split: 50%;
+}
+.stage canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 44vh;
+  object-fit: contain;
+  margin: 0 auto;
+}
+@media (min-width: 780px) {
+  .stage canvas {
+    max-height: 68vh;
+  }
+}
+.stage canvas.orig-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  clip-path: inset(0 calc(100% - var(--split)) 0 0);
+  -webkit-clip-path: inset(0 calc(100% - var(--split)) 0 0);
+  will-change: clip-path;
+  pointer-events: none;
+}
+.split-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--split);
+  width: 2px;
+  transform: translateX(-1px);
+  background: #fff;
+  box-shadow: 0 0 8px rgba(0, 0, 0, 0.55);
+  will-change: left;
+  pointer-events: none;
+}
+.split-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: #fff;
+  color: #0d2630;
+  font-size: 13px;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.tag {
+  position: absolute;
+  top: 10px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(6, 20, 26, 0.65);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: none;
+}
+.tag.left { left: 10px; }
+.tag.right { right: 10px; }
+.thumbs {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 10px 2px 2px;
+}
+.thumbs img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  flex: 0 0 auto;
+  opacity: 0.72;
+}
+.thumbs img.active {
+  border-color: var(--sea);
+  opacity: 1;
+}
+details {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+summary {
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink-2);
+  cursor: pointer;
+  list-style: none;
+}
+summary::-webkit-details-marker { display: none; }
+summary::after { content: "▾"; font-size: 13px; }
+details[open] summary::after { content: "▴"; }
+label.s {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 6px 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+label.s span { color: var(--sea); font-variant-numeric: tabular-nums; }
+label.s input[type=range] {
+  grid-column: 1 / -1;
+  width: 100%;
+  height: 30px;
+  margin: 0;
+  accent-color: var(--sea);
+}
+.toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+}
+.toggle-row small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.switch {
+  width: 44px;
+  height: 26px;
+  accent-color: var(--sea);
+  cursor: pointer;
+}
+.status {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--ink-2);
+  min-height: 20px;
+}
+.progress {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+  margin-top: 8px;
+  border: 1px solid var(--line);
+}
+.progress > div {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--sea), #2fd4c6);
+  transition: width 0.12s linear;
+}
+.section-label {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+.hint {
+  font-size: 12px;
+  color: var(--ink-2);
+  margin: 8px 0 0;
+  text-align: center;
+}
+.foot {
+  text-align: center;
+  font-size: 12px;
+  color: var(--ink-2);
+  margin-top: 18px;
+}
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <header class="hero">
+    <div class="hero-kicker">🌊 見えた · 바다 색이 확 트이는 순간</div>
+    <h1>🫧 미에타</h1>
+    <p>수중사진·영상을 올리기만 하면<br>원본의 색과 밝기를 자동으로 살려 드려요 ✨</p>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="작업 선택">
+    <button class="tab" id="tab-photo" role="tab" aria-selected="true">📸 사진 보정</button>
+    <button class="tab" id="tab-video" role="tab" aria-selected="false">🎬 영상 보정</button>
+  </nav>
+
+  <!-- 사진 보정 -->
+  <section id="panel-photo">
+    <div class="card" id="photo-empty">
+      <label class="drop" id="photo-drop">
+        <div class="drop-icon">🐠</div>
+        <strong>사진 열기 (여러 장 가능)</strong>
+        <span>JPEG · PNG · WebP · 끌어다 놓아도 돼요</span>
+        <input id="file" type="file" accept="image/*" multiple hidden>
+      </label>
+    </div>
+
+    <div class="layout has-media" id="photo-work" hidden>
+      <div class="preview-card">
+        <div class="stage" id="photo-stage">
+          <canvas id="view" width="0" height="0"></canvas>
+          <canvas id="orig" class="orig-layer" width="0" height="0"></canvas>
+          <div class="split-line" id="split-line"><div class="split-knob">⇆</div></div>
+          <span class="tag left">원본</span>
+          <span class="tag right">보정</span>
+        </div>
+        <p class="hint">사진 위를 좌우로 밀어 원본과 비교해 보세요</p>
+        <div class="thumbs" id="thumbs" hidden></div>
+        <p class="status" id="msg" role="status"></p>
+      </div>
+
+      <div class="card">
+        <p class="section-label">✨ 원클릭 스타일</p>
+        <div class="presets" id="photo-presets">
+          <button class="preset" data-preset="natural" aria-pressed="true"><span class="pi">🌿</span>자연스럽게<small>기본 추천</small></button>
+          <button class="preset" data-preset="vivid" aria-pressed="false"><span class="pi">🪸</span>선명하게<small>또렷·생기</small></button>
+          <button class="preset" data-preset="clear" aria-pressed="false"><span class="pi">💎</span>맑은 바다<small>안개 제거↑</small></button>
+        </div>
+
+        <div class="btn-row" style="margin-top:14px;">
+          <label class="btn" style="cursor:pointer;">📁 사진 바꾸기<input id="file2" type="file" accept="image/*" multiple hidden></label>
+          <button class="btn" id="apply-all" hidden>🪄 전체 적용</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary" id="save">💾 이 사진 저장</button>
+          <button class="btn btn-sea" id="all" hidden>📚 전체 준비</button>
+        </div>
+        <a class="btn btn-primary btn-full" id="save-ready" style="margin-top:8px;text-decoration:none;" hidden>⬇️ 눌러서 저장 / 사진첩 보내기</a>
+        <div id="multi-save-box" hidden style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px;">
+          <button class="btn btn-primary btn-full" id="share-all-btn" hidden>📲 전체 한 번에 사진첩 저장</button>
+          <div id="each-list" style="display:grid;gap:6px;margin-top:8px;"></div>
+          <a class="btn btn-full" id="zip-ready" style="margin-top:8px;text-decoration:none;" hidden>📦 ZIP으로 한 번에 받기</a>
+        </div>
+        <div class="btn-row" id="nav-row" hidden>
+          <button class="btn" id="prev">← 이전</button>
+          <button class="btn" id="next">다음 →</button>
+        </div>
+
+        <details>
+          <summary>세부 조절 (선택)</summary>
+          <div id="global"></div>
+          <button class="btn btn-full" id="reset-btn" style="margin-top:6px;">자동 추천으로 되돌리기</button>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- 영상 보정 -->
+  <section id="panel-video" hidden>
+    <div class="card" id="video-empty">
+      <label class="drop" id="video-drop">
+        <div class="drop-icon">🐬</div>
+        <strong>영상 열기 (1분 이내 추천)</strong>
+        <span>MP4 · MOV · WebM · 다중 프레임 분석으로 깜빡임 없이 보정해요</span>
+        <input id="vfile" type="file" accept="video/*" hidden>
+      </label>
+    </div>
+
+    <div class="layout has-media" id="video-work" hidden>
+      <div class="preview-card">
+        <div class="stage" id="video-stage">
+          <canvas id="vout" width="0" height="0"></canvas>
+          <canvas id="vorig" class="orig-layer" width="0" height="0"></canvas>
+          <div class="split-line" id="vsplit-line"><div class="split-knob">⇆</div></div>
+          <span class="tag left">원본</span>
+          <span class="tag right">보정</span>
+        </div>
+        <p class="hint" id="vhint">대표 장면을 좌우로 밀어 보정 효과를 미리 확인하세요</p>
+        <div class="progress" id="vprog-wrap" hidden><div id="vprog"></div></div>
+        <p class="status" id="vmsg" role="status"></p>
+      </div>
+
+      <div class="card">
+        <p class="section-label">✨ 영상 보정 스타일</p>
+        <div class="presets" id="video-presets">
+          <button class="preset" data-vpreset="natural" aria-pressed="true"><span class="pi">🌿</span>자연스럽게<small>기본 추천</small></button>
+          <button class="preset" data-vpreset="vivid" aria-pressed="false"><span class="pi">🪸</span>선명하게<small>색감·대비↑</small></button>
+          <button class="preset" data-vpreset="clear" aria-pressed="false"><span class="pi">💎</span>맑은 바다<small>뿌연기 제거↑</small></button>
+        </div>
+
+        <div class="toggle-row" style="margin-top:12px;">
+          <div>
+            선명도 강화 (언샤프)
+            <small>수중 영상의 흐릿한 윤곽을 더 또렷하게 만들어요</small>
+          </div>
+          <input class="switch" type="checkbox" id="vsharp" checked>
+        </div>
+        <div class="toggle-row">
+          <div>
+            고화질 해상도 (최대 1920px)
+            <small>끄면 1280px로 더 빠르게 저장돼요</small>
+          </div>
+          <input class="switch" type="checkbox" id="vhd">
+        </div>
+
+        <div class="btn-row" style="margin-top:10px;">
+          <label class="btn" style="cursor:pointer;">영상 바꾸기<input id="vfile2" type="file" accept="video/*" hidden></label>
+          <button class="btn btn-sea" id="vgo">보정 시작</button>
+        </div>
+        <button class="btn btn-primary btn-full" id="vsave" style="margin-top:8px;" hidden>보정 영상 저장 준비</button>
+        <a class="btn btn-primary btn-full" id="vsave-ready" style="margin-top:8px;text-decoration:none;" hidden>⬇️ 눌러서 영상 저장 / 사진첩 보내기</a>
+      </div>
+    </div>
+  </section>
+
+  <p class="foot">🫧 <strong>미에타 (mieta)</strong> · 원본의 형태와 무늬는 바꾸지 않고 색과 밝기만 살려요 🌊</p>
+</main>
+<video id="vsrc" playsinline webkit-playsinline muted preload="auto" style="position:fixed;left:-9999px;top:0;width:2px;height:2px;opacity:0.001;pointer-events:none;"></video>
+
+<script>
+const $ = id => document.getElementById(id);
+const G = ['dh', 'auto', 'exp', 'con', 'temp', 'tint', 'vib', 'haze', 'sharp', 'blue'];
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const soft = x => x < 0 ? 0 : x > 0.9 ? 0.9 + 0.1 * (1 - Math.exp((0.9 - x) / 0.1)) : x;
+const mk = () => document.createElement('canvas');
+
+// 탭 전환
+function switchTab(which) {
+  const isPhoto = which === 'photo';
+  $('tab-photo').setAttribute('aria-selected', isPhoto);
+  $('tab-video').setAttribute('aria-selected', !isPhoto);
+  $('panel-photo').hidden = !isPhoto;
+  $('panel-video').hidden = isPhoto;
+}
+$('tab-photo').onclick = () => switchTab('photo');
+$('tab-video').onclick = () => switchTab('video');
+
+// 슬라이더 UI (전역 P 대신 활성 아이템과 연결)
+const sliderInputs = {};
+const SLIDERS = [
+  ['dh', '안개 걷어내기', 0, 0],
+  ['auto', '자동 색 복원', 50, 0],
+  ['exp', '노출', 0, -100],
+  ['con', '대비', 0, -100],
+  ['temp', '색온도', 0, -100],
+  ['tint', '틴트', 0, -100],
+  ['vib', '생동감', 10, -100],
+  ['haze', '국소 선명도', 25, 0],
+  ['sharp', '윤곽 또렷하게', 25, 0],
+  ['blue', '바다 파랑 줄이기', 0, 0],
+];
+
+for (const [key, label, def, min] of SLIDERS) {
+  const l = document.createElement('label');
+  l.className = 's';
+  const name = document.createTextNode(label);
+  const val = document.createElement('span');
+  val.textContent = def;
+  const input = document.createElement('input');
+  input.type = 'range';
+  input.min = min;
+  input.max = 100;
+  input.value = def;
+  input.oninput = () => {
+    const v = Math.round(clamp(Number(input.value) || 0, min, 100));
+    val.textContent = v;
+    if (!currentItem()) return;
+    currentItem().params[key] = v;
+    currentItem().preset = null;
+    markPreset('photo-presets', 'data-preset', null);
+    clearReadyPhotoLink();
+    queueRender();
+  };
+  l.append(name, val, input);
+  $('global').append(l);
+  sliderInputs[key] = { input, val, min };
+}
+
+function syncSliders(params) {
+  for (const key of G) {
+    const v = Math.round(params[key] ?? 0);
+    sliderInputs[key].input.value = v;
+    sliderInputs[key].val.textContent = v;
+  }
+}
+
+function markPreset(boxId, attr, active) {
+  for (const btn of $(boxId).querySelectorAll('button')) {
+    btn.setAttribute('aria-pressed', active && btn.getAttribute(attr) === active);
+  }
+}
+
+// 이미지 통계 & 안개 지도 (순수 함수)
+function analyzeData(d) {
+  const n = d.length / 4;
+  let r = 0, g = 0, b = 0;
+  const h = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) {
+    r += d[i]; g += d[i + 1]; b += d[i + 2];
+    h[(d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11) | 0]++;
+  }
+  const pct = q => {
+    let s = 0;
+    for (let i = 0; i < 256; i++) {
+      s += h[i];
+      if (s >= n * q) return i / 255;
+    }
+    return 1;
+  };
+  return { r: r / (n * 255), g: g / (n * 255), b: b / (n * 255), lo: pct(0.01), hi: pct(0.99) };
+}
+
+function boxMean(src, w, h, r) {
+  const S = new Float64Array((w + 1) * (h + 1));
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    let q = 0;
+    const row = (y + 1) * (w + 1), prev = y * (w + 1);
+    for (let x = 0; x < w; x++) {
+      q += src[y * w + x];
+      S[row + x + 1] = S[prev + x + 1] + q;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      out[y * w + x] = (S[y1 * (w + 1) + x1] - S[y0 * (w + 1) + x1] - S[y1 * (w + 1) + x0] + S[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+    }
+  }
+  return out;
+}
+
+function dehazeMap(d, w, h) {
+  const n = w * h;
+  const dark = new Float32Array(n);
+  const gray = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = d[i * 4] / 255, g = d[i * 4 + 1] / 255, b = d[i * 4 + 2] / 255;
+    dark[i] = Math.min(r, g, b);
+    gray[i] = r * 0.3 + g * 0.59 + b * 0.11;
+  }
+  const erode = (a, rad) => {
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const o = a.slice();
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          let m = 1;
+          for (let k = -rad; k <= rad; k++) {
+            const X = clamp(x + dx * k, 0, w - 1);
+            const Y = clamp(y + dy * k, 0, h - 1);
+            const v = o[Y * w + X];
+            if (v < m) m = v;
+          }
+          a[y * w + x] = m;
+        }
+      }
+    }
+    return a;
+  };
+  const er = erode(dark.slice(), 4);
+  const erSorted = er.slice().sort();
+  const cut = erSorted[(n * 0.99) | 0];
+  const A = [0, 0, 0];
+  let cnt = 0;
+  for (let i = 0; i < n; i++) {
+    if (er[i] >= cut) {
+      cnt++;
+      A[0] += d[i * 4] / 255;
+      A[1] += d[i * 4 + 1] / 255;
+      A[2] += d[i * 4 + 2] / 255;
+    }
+  }
+  for (let k = 0; k < 3; k++) A[k] = Math.max(0.1, A[k] / Math.max(1, cnt));
+
+  const raw = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    raw[i] = Math.min(d[i * 4] / 255 / A[0], d[i * 4 + 1] / 255 / A[1], d[i * 4 + 2] / 255 / A[2]);
+  }
+  erode(raw, 4);
+
+  const mg = boxMean(gray, w, h, 15);
+  const mt = boxMean(raw, w, h, 15);
+  const g2 = new Float32Array(n), gt = new Float32Array(n);
+  for (let i = 0; i < n; i++) { g2[i] = gray[i] * gray[i]; gt[i] = gray[i] * raw[i]; }
+  const gg = boxMean(g2, w, h, 15);
+  const mgt = boxMean(gt, w, h, 15);
+  const a = new Float32Array(n), b = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    a[i] = (mgt[i] - mg[i] * mt[i]) / (gg[i] - mg[i] * mg[i] + 1e-3);
+    b[i] = mt[i] - a[i] * mg[i];
+  }
+  const ma = boxMean(a, w, h, 15);
+  const mb = boxMean(b, w, h, 15);
+  const v = new Float32Array(n);
+  const ch = [new Float32Array(n), new Float32Array(n), new Float32Array(n)];
+  let meanV = 0;
+  for (let i = 0; i < n; i++) {
+    const vi = clamp(ma[i] * gray[i] + mb[i], 0, 1);
+    v[i] = vi;
+    meanV += vi;
+    const t = Math.max(0.4, 1 - 0.6 * vi);
+    for (let k = 0; k < 3; k++) {
+      ch[k][i] = clamp((d[i * 4 + k] / 255 - A[k]) / t + A[k], 0, 1);
+    }
+  }
+  for (const q of ch) q.sort();
+  return {
+    w, h, v, A, m: meanV / n,
+    lo: ch.map(q => q[(n * 0.006) | 0] * 0.8),
+    hi: ch.map(q => q[(n * 0.995) | 0]),
+  };
+}
+
+function buildLocalMap(srcCanvasOrImg, w, h) {
+  const k = 64 / Math.max(w, h);
+  const c = mk();
+  const lw = c.width = Math.max(2, Math.round(w * k));
+  const lh = c.height = Math.max(2, Math.round(h * k));
+  const x = c.getContext('2d');
+  x.drawImage(srcCanvasOrImg, 0, 0, lw, lh);
+  const d = x.getImageData(0, 0, lw, lh).data;
+  const g = new Float32Array(lw * lh);
+  for (let i = 0; i < lw * lh; i++) g[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
+  const v = boxMean(g, lw, lh, 3);
+
+  const q = mk();
+  const qw = q.width = 400;
+  const qh = q.height = Math.max(2, Math.round(400 * h / w));
+  const qx = q.getContext('2d');
+  qx.drawImage(srcCanvasOrImg, 0, 0, qw, qh);
+  const dh = dehazeMap(qx.getImageData(0, 0, qw, qh).data, qw, qh);
+  return { w: lw, h: lh, v, d: dh };
+}
+
+function recommendParams(stats, local, preset = 'natural') {
+  const L = stats.r * 0.3 + stats.g * 0.59 + stats.b * 0.11;
+  const baseDh = clamp((local?.d?.m ?? 0.6) * 85, 38, 68);
+  const baseAuto = clamp((stats.g - stats.r) * 85, 0, 32);
+  const baseExp = clamp((0.46 - L) * 32 + 4, -6, 22);
+  const p = {
+    dh: Math.round(baseDh),
+    auto: Math.round(baseAuto),
+    exp: Math.round(baseExp),
+    con: 5,
+    temp: 6,
+    tint: 3,
+    vib: 12,
+    haze: 22,
+    sharp: 32,
+    blue: 4,
+  };
+  if (preset === 'vivid') {
+    p.dh = Math.min(82, p.dh + 10);
+    p.auto = Math.min(90, p.auto + 14);
+    p.con = 14;
+    p.vib = 30;
+    p.sharp = 42;
+    p.temp = 8;
+  } else if (preset === 'clear') {
+    p.dh = Math.min(95, p.dh + 22);
+    p.auto = Math.min(85, p.auto + 8);
+    p.haze = 40;
+    p.con = 12;
+    p.blue = 18;
+    p.sharp = 40;
+  }
+  return p;
+}
+
+// 순수 보정 함수 (전역 상태 의존 없음)
+function processImage(im, params, stats, local, options = {}) {
+  const { top = 0, fullH = im.height, flat = false } = options;
+  const P = {};
+  for (const k of G) P[k] = (params[k] ?? 0) / 100;
+
+  const d = im.data, W = im.width, H = im.height;
+  const o = flat ? null : d.slice();
+  const r0 = Math.max(1, Math.round(Math.max(W, fullH) / 1500));
+  const lumO = j => (o[j] * 0.3 + o[j + 1] * 0.59 + o[j + 2] * 0.11) / 255;
+
+  const sample = (x, y, m) => {
+    const fx = clamp(x / W * m.w - 0.5, 0, m.w - 1.001);
+    const fy = clamp(y / fullH * m.h - 0.5, 0, m.h - 1.001);
+    const a = fx | 0, b = fy | 0, u = fx - a, t = fy - b, j = b * m.w + a;
+    return (m.v[j] * (1 - u) + m.v[j + 1] * u) * (1 - t) + (m.v[j + m.w] * (1 - u) + m.v[j + m.w + 1] * u) * t;
+  };
+
+  const a = P.auto;
+  const comp = Math.max(0, stats.g - stats.r) * a;
+  const nr = stats.r + comp * (1 - stats.r) * stats.g;
+  const av = (nr + stats.g + stats.b) / 3;
+  const gain = m => Math.pow(clamp(av / (m || 0.01), 0.7, 1.85), 0.72 * a);
+  const gr = gain(nr), gg = gain(stats.g), gb = gain(stats.b);
+  const lo = stats.lo * P.haze * 0.75;
+  const range = Math.max(0.3, 1 - lo - (1 - stats.hi) * P.haze * 0.75);
+  const e = Math.pow(2, P.exp);
+  const D = local?.d;
+  const dhK = Math.min(1, P.dh / 0.6);
+  const lm = D ? (D.lo[0] + D.lo[1] + D.lo[2]) / 3 : 0;
+  const hm = D ? (D.hi[0] + D.hi[1] + D.hi[2]) / 3 : 1;
+
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+    let det = 0;
+    let tVal = 1;
+
+    if (D && P.dh > 0) {
+      const px = (i / 4) % W, py = (i / 4 / W) | 0;
+      const vLocal = flat ? D.m : sample(px, py + top, D);
+      tVal = Math.max(0.4, 1 - P.dh * vLocal);
+      const lift = (x, c) => {
+        x = clamp((x - D.A[c]) / tVal + D.A[c], 0, 1);
+        const y = 0.35 * (x - D.lo[c]) / Math.max(0.3, D.hi[c] - D.lo[c]) + 0.65 * (x - lm) / Math.max(0.3, hm - lm);
+        return x + (clamp(y, 0, 1) - x) * dhK;
+      };
+      r = lift(r, 0); g = lift(g, 1); b = lift(b, 2);
+    }
+
+    if (!flat) {
+      const px = (i / 4) % W, py = (i / 4 / W) | 0;
+      const L0 = lumO(i);
+      const nb = (
+        lumO(px >= r0 ? i - r0 * 4 : i) +
+        lumO(px < W - r0 ? i + r0 * 4 : i) +
+        lumO(py >= r0 ? i - r0 * W * 4 : i) +
+        lumO(py < H - r0 ? i + r0 * W * 4 : i)
+      ) / 4;
+      det = ((L0 - sample(px, py + top, local)) * P.haze * 0.9 + (L0 - nb) * P.sharp * 1.2) / Math.sqrt(tVal);
+    }
+
+    r += comp * (1 - r) * g;
+    r = ((r * gr - lo) / range * (1 + P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
+    g = ((g * gg - lo) / range * (1 - P.tint * 0.18) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
+    b = ((b * gb - lo) / range * (1 - P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
+
+    const L = r * 0.3 + g * 0.59 + b * 0.11;
+    const sat = Math.min(1, Math.max(r, g, b) - Math.min(r, g, b));
+    const sea = (b > r && b > g * 0.95) ? 1 : 0;
+    const vibF = Math.max(0, (1 + P.vib * 0.8 * (1 - sat)) * (1 - sea * P.blue * 0.55));
+    d[i] = soft(L + (r - L) * vibF + det) * 255;
+    d[i + 1] = soft(L + (g - L) * vibF + det) * 255;
+    d[i + 2] = soft(L + (b - L) * vibF + det) * 255;
+  }
+}
+
+// ============================================================
+// 사진 보정 로직
+// ============================================================
+let list = [], cur = 0, busy = false, pending = false, splitRatio = 0.5;
+const view = $('view'), vx = view.getContext('2d', { willReadFrequently: true });
+const origC = $('orig'), ox = origC.getContext('2d');
+const currentItem = () => list[cur] || null;
+const say = t => $('msg').textContent = t;
+const loadImg = file => new Promise((ok, no) => {
+  const i = new Image(), u = URL.createObjectURL(file);
+  i.onload = () => { URL.revokeObjectURL(u); ok(i); };
+  i.onerror = () => { URL.revokeObjectURL(u); no(); };
+  i.src = u;
+});
+
+function setSplitVar(stageId, ratio) {
+  $(stageId).style.setProperty('--split', (ratio * 100).toFixed(2) + '%');
+}
+
+function renderPhoto() {
+  pending = false;
+  const it = currentItem();
+  if (!it || !it.srcIm) return;
+  const edited = new ImageData(new Uint8ClampedArray(it.srcIm.data), it.srcIm.width, it.srcIm.height);
+  processImage(edited, it.params, it.stats, it.local, { top: 0, fullH: edited.height });
+  vx.putImageData(edited, 0, 0);
+  setSplitVar('photo-stage', splitRatio);
+}
+
+function queueRender() {
+  if (!pending) {
+    pending = true;
+    requestAnimationFrame(renderPhoto);
+  }
+}
+
+async function showPhoto(idx) {
+  if (!list[idx] || busy) return;
+  busy = true;
+  cur = idx;
+  const it = list[idx];
+  try {
+    const img = it.img || await loadImg(it.file);
+    it.img = img;
+    const k = Math.min(1, 1080 / Math.max(img.width, img.height));
+    const w = view.width = origC.width = Math.max(2, Math.round(img.width * k));
+    const h = view.height = origC.height = Math.max(2, Math.round(img.height * k));
+    ox.drawImage(img, 0, 0, w, h);
+    it.srcIm = it.srcIm || ox.getImageData(0, 0, w, h);
+    it.stats = it.stats || analyzeData(it.srcIm.data);
+    it.local = it.local || buildLocalMap(img, img.width, img.height);
+    if (!it.params) {
+      it.preset = 'natural';
+      it.params = recommendParams(it.stats, it.local, 'natural');
+    }
+    syncSliders(it.params);
+    markPreset('photo-presets', 'data-preset', it.preset);
+    $('photo-empty').hidden = true;
+    $('photo-work').hidden = false;
+    renderPhoto();
+    say(`${it.file.name} (${img.width}×${img.height}) · ${idx + 1} / ${list.length}`);
+  } catch (e) {
+    say(`${it.file.name} 파일을 열 수 없어요. JPEG나 PNG로 바꿔주세요.`);
+  }
+  // 사진이 바뀌거나 슬라이더/프리셋이 바뀌면 이전 저장 준비 링크 숨김
+  clearReadyPhotoLink();
+  busy = false;
+  updatePhotoUI();
+}
+
+function updatePhotoUI() {
+  const multi = list.length > 1;
+  $('all').hidden = !multi;
+  $('apply-all').hidden = !multi;
+  $('nav-row').hidden = !multi;
+  $('thumbs').hidden = !multi;
+  if (multi) {
+    $('prev').disabled = cur <= 0;
+    $('next').disabled = cur >= list.length - 1;
+    [...$('thumbs').children].forEach((el, i) => el.classList.toggle('active', i === cur));
+  }
+}
+
+async function handlePhotoFiles(files) {
+  if (!files?.length || busy) return;
+  for (const it of list) if (it.thumbUrl) URL.revokeObjectURL(it.thumbUrl);
+  list = [...files].map(file => ({ file, thumbUrl: URL.createObjectURL(file) }));
+  $('thumbs').innerHTML = '';
+  list.forEach((it, i) => {
+    const im = document.createElement('img');
+    im.src = it.thumbUrl;
+    im.alt = it.file.name;
+    im.onclick = () => showPhoto(i);
+    $('thumbs').append(im);
+  });
+  await showPhoto(0);
+}
+
+$('file').onchange = e => handlePhotoFiles(e.target.files);
+$('file2').onchange = e => handlePhotoFiles(e.target.files);
+$('prev').onclick = () => showPhoto(cur - 1);
+$('next').onclick = () => showPhoto(cur + 1);
+
+// 드래그 앤 드롭
+for (const [el, handler] of [[$('photo-drop'), handlePhotoFiles], [$('video-drop'), f => f[0] && loadVideoFile(f[0])]]) {
+  el.ondragover = e => { e.preventDefault(); el.classList.add('over'); };
+  el.ondragleave = () => el.classList.remove('over');
+  el.ondrop = e => { e.preventDefault(); el.classList.remove('over'); handler(e.dataTransfer.files); };
+}
+
+// 프리셋 버튼
+$('photo-presets').onclick = e => {
+  const btn = e.target.closest('button[data-preset]');
+  const it = currentItem();
+  if (!btn || !it || busy) return;
+  const preset = btn.getAttribute('data-preset');
+  it.preset = preset;
+  it.params = recommendParams(it.stats, it.local, preset);
+  syncSliders(it.params);
+  markPreset('photo-presets', 'data-preset', preset);
+  clearReadyPhotoLink();
+  queueRender();
+};
+
+$('reset-btn').onclick = () => {
+  const it = currentItem();
+  if (!it) return;
+  it.preset = 'natural';
+  it.params = recommendParams(it.stats, it.local, 'natural');
+  syncSliders(it.params);
+  markPreset('photo-presets', 'data-preset', 'natural');
+  queueRender();
+};
+
+$('apply-all').onclick = () => {
+  const srcIt = currentItem();
+  if (!srcIt) return;
+  for (const it of list) {
+    if (it === srcIt) continue;
+    it.preset = srcIt.preset;
+    it.params = { ...srcIt.params };
+  }
+  say(`모든 사진(${list.length}장)에 같은 스타일을 적용했어요.`);
+};
+
+// 전후 비교 슬라이더 인터랙션 (GPU clip-path + rAF 쓰로틀링)
+function bindSplit(stageId, onMove) {
+  const st = $(stageId);
+  let dragging = false, rafId = 0, lastRatio = 0.5;
+  const flush = () => { rafId = 0; onMove(lastRatio); };
+  const update = e => {
+    const rect = st.getBoundingClientRect();
+    lastRatio = clamp((e.clientX - rect.left) / Math.max(1, rect.width), 0, 1);
+    if (!rafId) rafId = requestAnimationFrame(flush);
+  };
+  st.onpointerdown = e => { dragging = true; st.setPointerCapture(e.pointerId); update(e); };
+  st.onpointermove = e => { if (dragging) update(e); };
+  st.onpointerup = st.onpointercancel = () => { dragging = false; };
+}
+bindSplit('photo-stage', r => {
+  splitRatio = r;
+  setSplitVar('photo-stage', r);
+});
+
+// PNG / ZIP 저장 헬퍼
+const CRC_T = new Uint32Array(256).map((_, n) => { for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1; return n; });
+const crc32 = a => { let c = ~0; for (let i = 0; i < a.length; i++) c = CRC_T[(c ^ a[i]) & 255] ^ (c >>> 8); return ~c >>> 0; };
+const leBytes = (...v) => { const a = []; for (const [n, s] of v) for (let k = 0; k < s; k++) a.push(n >>> (8 * k) & 255); return new Uint8Array(a); };
+const be32 = n => new Uint8Array([n >>> 24, n >>> 16, n >>> 8, n]);
+const pngChunk = (type, data) => {
+  const b = new Uint8Array(4 + data.length);
+  b.set(new TextEncoder().encode(type));
+  b.set(data, 4);
+  return [be32(data.length), b, be32(crc32(b))];
+};
+
+async function exportPhoto(it) {
+  const img = await loadImg(it.file);
+  const W = img.width, H = img.height, big = W * H > 16e6;
+  let stats = it.stats, local = it.local;
+  if (!stats || !local) {
+    const c = mk(), k = Math.min(1, 900 / Math.max(W, H));
+    c.width = Math.round(W * k); c.height = Math.round(H * k);
+    const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
+    stats = it.stats = analyzeData(x.getImageData(0, 0, c.width, c.height).data);
+    local = it.local = buildLocalMap(img, W, H);
+  }
+  const params = it.params || recommendParams(stats, local, it.preset || 'natural');
+  const full = big ? null : Object.assign(mk(), { width: W, height: H });
+  const c = mk(), x = c.getContext('2d', { willReadFrequently: true });
+  let writer, done;
+  if (big) {
+    const z = new CompressionStream('deflate');
+    writer = z.writable.getWriter();
+    done = new Response(z.readable).blob();
+  }
+  const pad = Math.max(1, Math.round(Math.max(W, H) / 1500));
+  for (let y = 0; y < H; y += 256) {
+    const t = Math.max(0, y - pad), b = Math.min(H, y + 256 + pad), h = b - t;
+    const rows = Math.min(256, H - y);
+    c.width = W; c.height = h;
+    x.drawImage(img, 0, t, W, h, 0, 0, W, h);
+    const im = x.getImageData(0, 0, W, h);
+    processImage(im, params, stats, local, { top: t, fullH: H });
+    if (big) {
+      const row = new Uint8Array(rows * (W * 3 + 1));
+      let q = 0;
+      for (let r = 0; r < rows; r++) {
+        row[q++] = 1;
+        let j = (y - t + r) * W * 4, pr = 0, pg = 0, pb = 0;
+        for (let X = 0; X < W; X++, j += 4) {
+          const R = im.data[j], G = im.data[j + 1], B = im.data[j + 2];
+          row[q++] = R - pr; row[q++] = G - pg; row[q++] = B - pb;
+          pr = R; pg = G; pb = B;
+        }
+      }
+      await writer.write(row);
+    } else {
+      full.getContext('2d').putImageData(im, 0, y - t > 0 ? t : 0, 0, y - t, W, rows);
+    }
+    await new Promise(r => setTimeout(r));
+  }
+  const base = it.file.name.replace(/\.[^.]*$/, '') + '_edit';
+  if (!big) {
+    return { name: base + '.jpg', blob: await new Promise((ok, no) => full.toBlob(b => b ? ok(b) : no(), 'image/jpeg', 0.96)) };
+  }
+  await writer.close();
+  const z = new Uint8Array(await (await done).arrayBuffer());
+  const head = new Uint8Array([...be32(W), ...be32(H), 8, 2, 0, 0, 0]);
+  return {
+    name: base + '.png',
+    blob: new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), ...pngChunk('IHDR', head), ...pngChunk('IDAT', z), ...pngChunk('IEND', new Uint8Array(0))]),
+  };
+}
+
+async function makeZip(files) {
+  const parts = [], dir = [];
+  let off = 0, size = 0, n = 0;
+  for (const f of files) {
+    const u8 = new Uint8Array(await f.blob.arrayBuffer());
+    const nm = new TextEncoder().encode(`${++n}_${f.name}`);
+    const c = crc32(u8);
+    const common = [[20, 2], [0x800, 2], [0, 2], [0, 4], [c, 4], [u8.length, 4], [u8.length, 4], [nm.length, 2], [0, 2]];
+    parts.push(leBytes([0x04034b50, 4], ...common), nm, u8);
+    dir.push(leBytes([0x02014b50, 4], [20, 2], ...common, [0, 2], [0, 2], [0, 2], [0, 4], [off, 4]), nm);
+    size += 46 + nm.length;
+    off += 30 + nm.length + u8.length;
+  }
+  return new Blob([...parts, ...dir, leBytes([0x06054b50, 4], [0, 4], [n, 2], [n, 2], [size, 4], [off, 4], [0, 2])]);
+}
+
+let readyDownloadUrl = null;
+let readyEachUrls = [];
+let readyZipUrl = null;
+let lastPreparedFiles = [];
+
+function setReadyLink(anchorId, filename, blob, label) {
+  const a = $(anchorId);
+  const url = URL.createObjectURL(blob);
+  if (anchorId === 'save-ready') {
+    if (readyDownloadUrl) URL.revokeObjectURL(readyDownloadUrl);
+    readyDownloadUrl = url;
+  } else if (anchorId === 'zip-ready') {
+    if (readyZipUrl) URL.revokeObjectURL(readyZipUrl);
+    readyZipUrl = url;
+  } else if (a.dataset.url) {
+    URL.revokeObjectURL(a.dataset.url);
+  }
+  a.dataset.url = url;
+  a.href = url;
+  a.download = filename;
+  a.textContent = label;
+  a.hidden = false;
+}
+
+function clearReadyPhotoLink() {
+  const a = $('save-ready');
+  if (readyDownloadUrl) { URL.revokeObjectURL(readyDownloadUrl); readyDownloadUrl = null; }
+  a.removeAttribute('href');
+  a.hidden = true;
+  if (readyZipUrl) { URL.revokeObjectURL(readyZipUrl); readyZipUrl = null; }
+  $('zip-ready').removeAttribute('href');
+  $('zip-ready').hidden = true;
+  for (const u of readyEachUrls) URL.revokeObjectURL(u);
+  readyEachUrls = [];
+  lastPreparedFiles = [];
+  $('each-list').innerHTML = '';
+  $('share-all-btn').hidden = true;
+  $('multi-save-box').hidden = true;
+}
+
+async function savePhotos(items, isBatch) {
+  if (busy || !items.length) return;
+  busy = true;
+  clearReadyPhotoLink();
+  const out = [], bad = [];
+  for (const [k, it] of items.entries()) {
+    say(`저장 준비 중... ${k + 1} / ${items.length}`);
+    try { out.push(await exportPhoto(it)); }
+    catch { bad.push(it.file.name); }
+  }
+  busy = false;
+  if (!out.length) return say('처리하지 못했어요. 사진 수를 줄이거나 다른 브라우저에서 해보세요.');
+
+  if (!isBatch || out.length === 1) {
+    setReadyLink('save-ready', out[0].name, out[0].blob, '⬇️ 눌러서 저장 / 사진첩 보내기');
+    say(`준비 완료! 아래 주황색 버튼을 눌러 "이미지 저장"을 선택하세요.` + (bad.length ? ` (실패: ${bad.join(', ')})` : ''));
+    return;
+  }
+
+  // 여러 장: 개별 다운로드 링크 목록 + iOS 전체 공유(한 번에 사진첩 저장) + 선택적 ZIP
+  lastPreparedFiles = out.map(o => new File([o.blob], o.name, { type: o.blob.type || 'image/jpeg' }));
+  $('multi-save-box').hidden = false;
+
+  if (navigator.canShare && navigator.canShare({ files: lastPreparedFiles })) {
+    $('share-all-btn').textContent = `📲 ${out.length}장 한 번에 사진첩 저장`;
+    $('share-all-btn').hidden = false;
+  }
+
+  const eachBox = $('each-list');
+  eachBox.innerHTML = '';
+  out.forEach((o, i) => {
+    const url = URL.createObjectURL(o.blob);
+    readyEachUrls.push(url);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = o.name;
+    link.className = 'btn btn-full';
+    link.style.textDecoration = 'none';
+    link.style.justifyContent = 'space-between';
+    link.textContent = `⬇️ ${i + 1}. ${o.name}`;
+    eachBox.append(link);
+  });
+
+  try {
+    const zipBlob = await makeZip(out);
+    setReadyLink('zip-ready', 'underwater_edit.zip', zipBlob, `📦 ZIP으로 한 번에 받기 (${out.length}장)`);
+  } catch { /* ZIP은 선택 기능 */ }
+
+  say(`${out.length}장 준비 완료! 한 장씩 눌러 저장하거나, 맨 위 버튼으로 한 번에 사진첩에 담으세요.` + (bad.length ? ` (실패: ${bad.join(', ')})` : ''));
+}
+
+$('share-all-btn').onclick = async () => {
+  if (!lastPreparedFiles.length) return;
+  try {
+    await navigator.share({ files: lastPreparedFiles });
+    say('공유 시트에서 "N개의 이미지 저장"을 누르면 사진 앱에 한 번에 들어가요!');
+  } catch (e) {
+    if (e?.name !== 'AbortError') say('한 번에 공유가 안 되는 환경이에요. 아래 번호별 버튼으로 한 장씩 저장해 주세요.');
+  }
+};
+
+$('save-ready').onclick = () => {
+  say('공유 시트가 열리면 "이미지 저장"을 눌러 사진 앱에 담아 주세요!');
+};
+
+$('save').onclick = () => currentItem() && savePhotos([currentItem()], false);
+$('all').onclick = () => savePhotos(list, true);
+
+// ============================================================
+// 영상 보정 로직 (DOM video + 타임아웃 + 다중 프레임 분석 + 진짜 안개 보정 3D LUT)
+// ============================================================
+const vid = $('vsrc');
+let vObjectUrl = null, vStats = null, vLocal = null, vPreset = 'natural';
+let vSplitRatio = 0.5, vOrigIm = null, vLUT = null, vRunning = false, vResult = null, vAnalyzed = false;
+let ac = null, dest = null, mediaSrc = null;
+const vsay = t => $('vmsg').textContent = t;
+const vout = $('vout'), vx2 = vout.getContext('2d', { willReadFrequently: true });
+const vorigC = $('vorig'), vox = vorigC.getContext('2d');
+
+function seekVideo(v, t, timeoutMs = 2500) {
+  return new Promise(ok => {
+    const target = clamp(t, 0, Math.max(0, (v.duration || 1) - 0.05));
+    if (Math.abs(v.currentTime - target) < 0.04 && v.readyState >= 2) return ok(true);
+    let settled = false;
+    const finish = val => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      v.removeEventListener('seeked', onSeek);
+      ok(val);
+    };
+    const onSeek = () => finish(true);
+    const timer = setTimeout(() => finish(false), timeoutMs);
+    v.addEventListener('seeked', onSeek);
+    try { v.currentTime = target; } catch { finish(false); }
+  });
+}
+
+function buildVideoLUT(params, stats, local) {
+  const im = new ImageData(512, 512), d = im.data;
+  for (let i = 0; i < 262144; i++) {
+    d[i * 4] = (i & 63) * 255 / 63;
+    d[i * 4 + 1] = ((i >> 6) & 63) * 255 / 63;
+    d[i * 4 + 2] = (i >> 12) * 255 / 63;
+    d[i * 4 + 3] = 255;
+  }
+  processImage(im, params, stats, local, { top: 0, fullH: 512, flat: true });
+  return d;
+}
+
+function applyLUTAndSharpen(im, L, sharpenStrength) {
+  const d = im.data, W = im.width, H = im.height;
+  for (let i = 0; i < d.length; i += 4) {
+    const j = ((d[i] + 2) * 63 / 255 | 0) + (((d[i + 1] + 2) * 63 / 255 | 0) << 6) + (((d[i + 2] + 2) * 63 / 255 | 0) << 12);
+    const q = Math.min(j, 262143) * 4;
+    d[i] = L[q]; d[i + 1] = L[q + 1]; d[i + 2] = L[q + 2];
+  }
+  if (sharpenStrength > 0) {
+    const s = sharpenStrength;
+    const o = d.slice();
+    const row = W * 4;
+    for (let y = 1; y < H - 1; y++) {
+      const yOff = y * row;
+      for (let x = 1; x < W - 1; x++) {
+        const i = yOff + x * 4;
+        const cL = o[i] * 0.3 + o[i + 1] * 0.59 + o[i + 2] * 0.11;
+        const nb = (
+          (o[i - 4] * 0.3 + o[i - 3] * 0.59 + o[i - 2] * 0.11) +
+          (o[i + 4] * 0.3 + o[i + 5] * 0.59 + o[i + 6] * 0.11) +
+          (o[i - row] * 0.3 + o[i - row + 1] * 0.59 + o[i - row + 2] * 0.11) +
+          (o[i + row] * 0.3 + o[i + row + 1] * 0.59 + o[i + row + 2] * 0.11)
+        ) * 0.25;
+        const delta = clamp((cL - nb) * s, -28, 28);
+        d[i] = clamp(o[i] + delta, 0, 255);
+        d[i + 1] = clamp(o[i + 1] + delta, 0, 255);
+        d[i + 2] = clamp(o[i + 2] + delta, 0, 255);
+      }
+    }
+  }
+}
+
+function renderVideoPreview() {
+  if (!vOrigIm || !vStats) return;
+  const params = recommendParams(vStats, vLocal, vPreset);
+  vLUT = buildVideoLUT(params, vStats, vLocal);
+  const edited = new ImageData(new Uint8ClampedArray(vOrigIm.data), vOrigIm.width, vOrigIm.height);
+  const sharpAmt = $('vsharp').checked ? 0.55 : 0;
+  applyLUTAndSharpen(edited, vLUT, sharpAmt);
+  vx2.putImageData(edited, 0, 0);
+  setSplitVar('video-stage', vSplitRatio);
+}
+
+bindSplit('video-stage', r => {
+  vSplitRatio = r;
+  if (!vRunning) setSplitVar('video-stage', r);
+});
+
+async function analyzeVideoFrames() {
+  const dur = vid.duration || 1;
+  const cw = 320, ch = Math.max(2, Math.round(320 * vid.videoHeight / Math.max(1, vid.videoWidth)));
+  const c = mk(); c.width = cw; c.height = ch;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  const rList = [], gList = [], bList = [], loList = [], hiList = [];
+  let midCanvas = null;
+
+  // iOS Safari 호환: 일단 현재 프레임을 먼저 하나 확보
+  x.drawImage(vid, 0, 0, cw, ch);
+  const firstSt = analyzeData(x.getImageData(0, 0, cw, ch).data);
+  if (firstSt.r + firstSt.g + firstSt.b > 0.01) {
+    rList.push(firstSt.r); gList.push(firstSt.g); bList.push(firstSt.b);
+    loList.push(firstSt.lo); hiList.push(firstSt.hi);
+    midCanvas = mk(); midCanvas.width = cw; midCanvas.height = ch;
+    midCanvas.getContext('2d').drawImage(c, 0, 0);
+  }
+
+  const fracs = dur < 2 ? [0.3] : [0.15, 0.45, 0.75];
+  for (let i = 0; i < fracs.length; i++) {
+    const ok = await seekVideo(vid, dur * fracs[i], 2200);
+    if (!ok) continue;
+    x.drawImage(vid, 0, 0, cw, ch);
+    const st = analyzeData(x.getImageData(0, 0, cw, ch).data);
+    if (st.r + st.g + st.b > 0.01) {
+      rList.push(st.r); gList.push(st.g); bList.push(st.b);
+      loList.push(st.lo); hiList.push(st.hi);
+      if (i === 1 || !midCanvas) {
+        midCanvas = mk(); midCanvas.width = cw; midCanvas.height = ch;
+        midCanvas.getContext('2d').drawImage(c, 0, 0);
+      }
+    }
+  }
+  if (!rList.length) throw new Error('no_frames');
+  const med = arr => { const s = arr.slice().sort((a, b) => a - b); return s[s.length >> 1]; };
+  vStats = { r: med(rList), g: med(gList), b: med(bList), lo: med(loList), hi: med(hiList) };
+  vLocal = buildLocalMap(midCanvas || c, cw, ch);
+
+  await seekVideo(vid, Math.min(dur * 0.35, 3), 2000);
+  const maxDim = $('vhd').checked ? 1920 : 1280;
+  const k = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
+  vout.width = vorigC.width = Math.max(2, Math.round(vid.videoWidth * k / 2) * 2);
+  vout.height = vorigC.height = Math.max(2, Math.round(vid.videoHeight * k / 2) * 2);
+  vox.drawImage(vid, 0, 0, vout.width, vout.height);
+  vOrigIm = vox.getImageData(0, 0, vout.width, vout.height);
+}
+
+async function onVideoReady() {
+  if (vRunning || vAnalyzed) return;
+  if (!vid.videoWidth || !vid.videoHeight) return;
+  if (!(vid.duration > 0 && vid.duration <= 65)) {
+    vsay('1분 이내 영상을 올려 주세요.');
+    return;
+  }
+  vAnalyzed = true;
+  vsay(`영상 확인됨 (${vid.videoWidth}×${vid.videoHeight}, ${Math.round(vid.duration)}초) · 색 분석 중...`);
+  try {
+    await analyzeVideoFrames();
+    renderVideoPreview();
+    $('vgo').disabled = false;
+    vsay(`${Math.round(vid.duration)}초 영상 준비 완료! 스타일을 고르고 "보정 시작"을 눌러 주세요.`);
+  } catch {
+    vsay('이 기기에서 영상 프레임을 읽지 못했어요. MP4(H.264)로 변환해서 올려 주세요.');
+  }
+}
+
+async function loadVideoFile(file) {
+  if (!file || vRunning) return;
+  if (vObjectUrl) URL.revokeObjectURL(vObjectUrl);
+  vResult = null;
+  vStats = null;
+  vLocal = null;
+  vOrigIm = null;
+  vAnalyzed = false;
+  $('vgo').disabled = true;
+  $('vsave').hidden = true;
+  $('vsave-ready').hidden = true;
+  $('vprog-wrap').hidden = true;
+  $('video-empty').hidden = true;
+  $('video-work').hidden = false;
+  const mb = (file.size / 1048576).toFixed(1);
+  vsay(`${file.name} (${mb}MB) 불러오는 중...`);
+  vid.muted = true;
+  vObjectUrl = URL.createObjectURL(file);
+  vid.src = vObjectUrl;
+  vid.load();
+}
+
+vid.addEventListener('loadeddata', onVideoReady);
+vid.addEventListener('canplay', onVideoReady);
+vid.addEventListener('loadedmetadata', () => {
+  if (!vAnalyzed) vsay(`영상 정보 읽음 (${Math.round(vid.duration || 0)}초) · 첫 장면 준비 중...`);
+});
+vid.onerror = () => vsay('이 영상 형식은 열 수 없어요. 아이폰 설정/변환 앱에서 MP4(H.264)로 저장해 주세요.');
+
+$('vfile').onchange = e => e.target.files[0] && loadVideoFile(e.target.files[0]);
+$('vfile2').onchange = e => e.target.files[0] && loadVideoFile(e.target.files[0]);
+
+$('video-presets').onclick = e => {
+  const btn = e.target.closest('button[data-vpreset]');
+  if (!btn || vRunning) return;
+  vPreset = btn.getAttribute('data-vpreset');
+  markPreset('video-presets', 'data-vpreset', vPreset);
+  renderVideoPreview();
+};
+$('vsharp').onchange = () => !vRunning && renderVideoPreview();
+$('vhd').onchange = async () => {
+  if (vRunning || !vStats) return;
+  await analyzeVideoFrames();
+  renderVideoPreview();
+};
+
+$('vgo').onclick = async () => {
+  if (vRunning || !vStats) return;
+  if (!window.MediaRecorder || !vout.captureStream) {
+    return vsay('이 브라우저에서는 영상 저장이 지원되지 않아요. Chrome·Safari 최신 버전을 이용해 주세요.');
+  }
+  const mimeCandidates = [
+    'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4',
+    'video/webm;codecs=vp9,opus',
+    'video/webm',
+  ];
+  const mimeType = mimeCandidates.find(t => MediaRecorder.isTypeSupported(t));
+  if (!mimeType) {
+    return vsay('지원되는 영상 인코딩 형식이 없어요. 다른 기기나 브라우저에서 시도해 주세요.');
+  }
+
+  vRunning = true;
+  $('vgo').disabled = true;
+  $('vsave').hidden = true;
+  $('vsave-ready').hidden = true;
+  $('vsplit-line').hidden = true;
+  $('vorig').hidden = true;
+  $('vhint').textContent = '보정 중에는 화면을 켠 채로 잠시 기다려 주세요';
+  $('vprog-wrap').hidden = false;
+  $('vprog').style.width = '0%';
+
+  try {
+    if (!ac && (window.AudioContext || window.webkitAudioContext)) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      ac = new AC();
+      dest = ac.createMediaStreamDestination();
+      mediaSrc = ac.createMediaElementSource(vid);
+      mediaSrc.connect(dest);
+    }
+    if (ac) await ac.resume();
+
+    const maxDim = $('vhd').checked ? 1920 : 1280;
+    const k = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
+    vout.width = Math.max(2, Math.round(vid.videoWidth * k / 2) * 2);
+    vout.height = Math.max(2, Math.round(vid.videoHeight * k / 2) * 2);
+
+    const params = recommendParams(vStats, vLocal, vPreset);
+    const L = buildVideoLUT(params, vStats, vLocal);
+    const sharpAmt = $('vsharp').checked ? 0.55 : 0;
+
+    await seekVideo(vid, 0);
+    const stream = vout.captureStream(30);
+    if (dest) dest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    const bps = $('vhd').checked ? 18e6 : 12e6;
+    const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bps });
+    const parts = [];
+    rec.ondataavailable = e => { if (e.data?.size) parts.push(e.data); };
+    rec.onstop = () => {
+      vRunning = false;
+      $('vgo').disabled = false;
+      $('vsplit-line').hidden = false;
+      $('vorig').hidden = false;
+      $('vhint').textContent = '보정이 끝났어요! 아래 버튼으로 저장하세요';
+      $('vprog').style.width = '100%';
+      const ext = mimeType.includes('mp4') ? 'mp4' : 'webm';
+      vResult = { filename: `underwater_video.${ext}`, data: new Blob(parts, { type: mimeType }) };
+      setReadyLink('vsave-ready', vResult.filename, vResult.data, '⬇️ 눌러서 영상 저장 / 사진첩 보내기');
+      $('vsave').hidden = true;
+      vsay('영상 보정 완료! 아래 저장 버튼을 눌러 공유 시트에서 "비디오 저장"을 선택하세요.');
+    };
+
+    rec.start();
+    vid.muted = !dest;
+    await vid.play();
+    const stepFrame = () => {
+      if (vid.ended) { rec.stop(); return; }
+      vx2.drawImage(vid, 0, 0, vout.width, vout.height);
+      const im = vx2.getImageData(0, 0, vout.width, vout.height);
+      applyLUTAndSharpen(im, L, sharpAmt);
+      vx2.putImageData(im, 0, 0);
+      const pct = Math.min(100, Math.round((vid.currentTime / Math.max(0.1, vid.duration)) * 100));
+      $('vprog').style.width = pct + '%';
+      vsay(`처리 중 ${Math.round(vid.currentTime)} / ${Math.round(vid.duration)}초 (${pct}%)`);
+      requestAnimationFrame(stepFrame);
+    };
+    requestAnimationFrame(stepFrame);
+  } catch {
+    vRunning = false;
+    vid.pause();
+    $('vgo').disabled = false;
+    $('vsplit-line').hidden = false;
+    $('vorig').hidden = false;
+    vsay('영상을 처리하지 못했어요. 고화질 옵션을 끄거나 다른 브라우저에서 다시 시도해 주세요.');
+  }
+};
+
+$('vsave').onclick = () => {
+  if (!vResult) return;
+  setReadyLink('vsave-ready', vResult.filename, vResult.data, '⬇️ 눌러서 영상 저장 / 사진첩 보내기');
+  vsay('아래 주황색 버튼을 눌러 저장해 주세요.');
+};
+$('vsave-ready').onclick = () => {
+  vsay('공유 시트가 열리면 "비디오 저장"을 눌러 사진 앱에 담아 주세요!');
+};
+</script>
+</body>
+</html>
