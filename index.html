@@ -957,20 +957,18 @@ function processImage(im, params, stats, local, options = {}) {
     if (D && P.dh > 0) {
       const px = (i / 4) % W, py = (i / 4 / W) | 0;
       const vLocal = flat ? D.m : sample(px, py + top, D);
-      tVal = Math.max(P.cobalt > 0.1 ? 0.28 : 0.4, 1 - P.dh * vLocal);
+      // tVal 하한을 0.36으로 유지해 노이즈 증폭·점박이 방지
+      tVal = Math.max(P.cobalt > 0.1 ? 0.36 : 0.42, 1 - P.dh * vLocal);
       const lift = (x, c) => {
         x = clamp((x - D.A[c]) / tVal + D.A[c], 0, 1);
         const y = 0.35 * (x - D.lo[c]) / Math.max(0.3, D.hi[c] - D.lo[c]) + 0.65 * (x - lm) / Math.max(0.3, hm - lm);
         return x + (clamp(y, 0, 1) - x) * dhK;
       };
       const nr0 = lift(r, 0), ng0 = lift(g, 1), nb0 = lift(b, 2);
-      // 밝은 수면 하이라이트에서 연보라/마젠타 끼는 현상 원천 차단
-      const origWasCyanWater = (b > g * 0.96 && r < g * 0.90);
-      if (P.cobalt > 0.05 && origWasCyanWater && nb0 > ng0) {
-        r = Math.min(nr0, ng0 * 0.72);
-      } else {
-        r = nr0;
-      }
+      // 밝은 수면 보라끼를 하드 if 대신 연속 블렌딩으로 부드럽게 억제 (픽셀 튐·점박이 방지)
+      const cyanW = clamp((b - g * 0.94) * 5, 0, 1) * clamp((g * 0.92 - r) * 5, 0, 1) * clamp((nb0 - ng0) * 5, 0, 1);
+      const capR = Math.min(nr0, ng0 * 0.78);
+      r = nr0 + (capR - nr0) * (cyanW * clamp(P.cobalt * 1.1, 0, 1));
       g = ng0; b = nb0;
     }
 
@@ -983,7 +981,12 @@ function processImage(im, params, stats, local, options = {}) {
         lumO(py >= r0 ? i - r0 * W * 4 : i) +
         lumO(py < H - r0 ? i + r0 * W * 4 : i)
       ) / 4;
-      det = ((L0 - sample(px, py + top, local)) * P.haze * 0.9 + (L0 - nb) * P.sharp * 1.2) / Math.sqrt(tVal);
+      const dLoc = L0 - sample(px, py + top, local);
+      // 미세 센서 노이즈(절댓값 0.012 이하)는 선명화에서 제외해 매끈하게 유지
+      const dHiRaw = L0 - nb;
+      const dHi = Math.abs(dHiRaw) < 0.012 ? 0 : (dHiRaw - Math.sign(dHiRaw) * 0.012);
+      const amp = Math.max(0.72, Math.sqrt(tVal));
+      det = (dLoc * P.haze * 0.72 + dHi * P.sharp * 0.85) / amp;
     }
 
     const pmVal = (!flat && personMask && P.person > 0)
@@ -995,41 +998,45 @@ function processImage(im, params, stats, local, options = {}) {
     g = ((g * gg - lo) / range * (1 - P.tint * 0.18) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
     b = ((b * gb - lo) / range * (1 - P.temp * 0.22) * e - 0.5) * (1 + P.con * 0.5) + 0.5;
 
-    // 코발트 딥 블루 & 산호 암부 디테일 리프트 (사람 영역 안쪽은 피부색 보호)
+    // 코발트 딥 블루 & 암부 디테일 리프트 (사람 영역·검은 슈트 보호)
     if (P.cobalt > 0) {
       const cK = P.cobalt;
-      const waterWeight = 1 - pmVal * 0.92;
+      const waterWeight = 1 - pmVal * 0.90;
       const cyanBias = clamp((g - r) * 2.2, 0, 1);
       const blueDom = clamp((b - r) * 2.0, 0, 1);
       const wm = cyanBias * blueDom * cK * waterWeight;
-      r *= (1 - 0.16 * wm);
-      g *= (1 - 0.06 * wm);
-      b = clamp(b * (1 + 0.18 * wm), 0, 1);
+      r *= (1 - 0.14 * wm);
+      g *= (1 - 0.05 * wm);
+      b = clamp(b * (1 + 0.16 * wm), 0, 1);
       const lc = r * 0.3 + g * 0.59 + b * 0.11;
-      if (lc < 0.40) {
-        const lw = Math.pow((0.40 - lc) / 0.40, 1.35) * 0.08 * cK;
-        r += lw * 0.85; g += lw * 0.96; b += lw * 1.08;
+      if (lc < 0.38) {
+        const lw = Math.pow((0.38 - lc) / 0.38, 1.35) * 0.095 * cK;
+        r += lw * 0.90; g += lw * 0.98; b += lw * 1.06;
       }
-      // 미세 S-커브 대비
-      r = clamp(r + 0.10 * cK * (r - 0.5) * (1 - Math.abs(2 * r - 1)), 0, 1);
-      g = clamp(g + 0.10 * cK * (g - 0.5) * (1 - Math.abs(2 * g - 1)), 0, 1);
-      b = clamp(b + 0.10 * cK * (b - 0.5) * (1 - Math.abs(2 * b - 1)), 0, 1);
+      // 부드러운 S-커브 대비 (검은 슈트가 뭉개지지 않게 강도 완화)
+      r = clamp(r + 0.07 * cK * (r - 0.5) * (1 - Math.abs(2 * r - 1)), 0, 1);
+      g = clamp(g + 0.07 * cK * (g - 0.5) * (1 - Math.abs(2 * g - 1)), 0, 1);
+      b = clamp(b + 0.07 * cK * (b - 0.5) * (1 - Math.abs(2 * b - 1)), 0, 1);
     }
 
-    // 자동 사람 마스크 영역 내 수중 적색 감쇠 정밀 복원 (머리카락·검은 핀 보호)
+    // 자동 사람 마스크 영역 내 부드러운 피부톤 복원
+    // (검은 슈트·하얀 마스크/헤드밴드는 연속 곡선으로 보호 → 점박이·테두리 튐 없음)
     if (pmVal > 0.02) {
       const lp = clamp(r * 0.3 + g * 0.59 + b * 0.11, 0, 1);
-      const notTooDark = clamp((lp - 0.09) / 0.15, 0, 1);
-      const sw = clamp(pmVal * P.person * notTooDark, 0, 1);
-      // 수심으로 죽어 버린 R을 G 수준(0.95~1.05배)까지 과감하게 되살리고
-      // 과한 파랑·청록 막을 중화해 자연스러운 살구빛 피부톤 복원
-      const targetR = clamp(Math.max(r, g * 0.98 + 0.03), 0, 1);
-      const targetG = clamp(g * 1.06 + 0.025, 0, 1);
-      const targetB = clamp(Math.min(b, g * 1.02 + 0.02), 0, 1);
-      const mix = clamp(sw * 0.92, 0, 0.92);
-      r = r + (targetR - r) * mix;
-      g = g + (targetG - g) * (mix * 0.72);
-      b = b + (targetB - b) * (mix * 0.78);
+      const darkGuard = clamp((lp - 0.14) / 0.18, 0, 1);
+      const hiGuard = clamp((0.90 - lp) / 0.18, 0, 1);
+      const sw = clamp(pmVal * P.person * darkGuard * hiGuard, 0, 1);
+      const targetR = clamp(g * 0.98 + 0.02, 0, 1);
+      const targetB = clamp(g * 0.98 + 0.015, 0, 1);
+      const warmMix = clamp(sw * 0.72, 0, 0.72);
+      // 빨강이 부족한 만큼만 부드럽게 채워 자연스러운 피부톤 복원
+      if (targetR > r) r = r + (targetR - r) * warmMix;
+      if (b > targetB) b = b + (targetB - b) * (warmMix * 0.55);
+      // 과하지 않게 아주 은은한 밝기 보정
+      const lift = sw * 0.025;
+      r = clamp(r + lift, 0, 1);
+      g = clamp(g + lift * 0.8, 0, 1);
+      b = clamp(b + lift * 0.5, 0, 1);
     }
 
     const L = r * 0.3 + g * 0.59 + b * 0.11;
