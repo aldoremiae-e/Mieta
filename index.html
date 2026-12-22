@@ -598,8 +598,8 @@ label.s input[type=range] {
           <button class="preset" data-preset="cobalt" aria-pressed="false"><span class="pi">🌊</span>딥 블루<small>코발트·선명</small></button>
         </div>
         <div class="depth-box">
-          <button class="btn btn-full depth-btn" id="depth-run" type="button" aria-pressed="false">🧭 AI 거리 기반 색복원 (Depth)</button>
-          <p class="depth-note" id="depth-note">가까운 사람·산호는 따뜻하게, 먼 바다는 코발트 블루로! (서버 전송 0% · 첫 회 모델 ~25MB)</p>
+          <button class="btn btn-full depth-btn" id="depth-run" type="button" aria-pressed="false">🧭 AI 영역별 바다 색복원 (6클래스)</button>
+          <p class="depth-note" id="depth-note">피부·머리·수영복·장비·바다·모래·산호를 각각 따로 보정해요! (무료 · 서버 전송 0% · 화질 손실 없음)</p>
         </div>
 
         <div class="btn-row" style="margin-top:14px;">
@@ -1155,64 +1155,211 @@ async function computeDepthMap(it) {
   return it.depthMap;
 }
 
-// 비생성형 깊이(Depth) 기반 코발트 안개 제거 + 근거리 색복원 (원본 해상도·패턴·기포 100% 보존)
+let multiSegPromise = null;
+async function getMultiSeg() {
+  if (!multiSegPromise) {
+    multiSegPromise = (async () => {
+      const vision = await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs');
+      const fileset = await vision.FilesetResolver.forVisionTasks(
+        'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm'
+      );
+      return await vision.ImageSegmenter.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: 'https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite',
+        },
+        runningMode: 'IMAGE',
+        outputCategoryMask: false,
+        outputConfidenceMasks: true,
+      });
+    })();
+  }
+  return multiSegPromise;
+}
+
+// 부드러운 페더 박스 블러 (6클래스 마스크 경계 티 없이!)
+function featherMask(src, w, h, rad = 2) {
+  const tmp = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
+  for (let y = 0; y < h; y++) {
+    let s = 0, c = 0;
+    const row = y * w;
+    for (let x = 0; x <= Math.min(rad, w - 1); x++) { s += src[row + x]; c++; }
+    for (let x = 0; x < w; x++) {
+      tmp[row + x] = s / c;
+      if (x + rad + 1 < w) { s += src[row + x + rad + 1]; c++; }
+      if (x - rad >= 0) { s -= src[row + x - rad]; c--; }
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let s = 0, c = 0;
+    for (let y = 0; y <= Math.min(rad, h - 1); y++) { s += tmp[y * w + x]; c++; }
+    for (let y = 0; y < h; y++) {
+      out[y * w + x] = s / c;
+      if (y + rad + 1 < h) { s += tmp[(y + rad + 1) * w + x]; c++; }
+      if (y - rad >= 0) { s -= tmp[(y - rad) * w + x]; c--; }
+    }
+  }
+  return out;
+}
+
+async function computeSemanticMask(it) {
+  if (it.semMask) return it.semMask;
+  const note = $('depth-note');
+  if (note) note.textContent = '피부·머리·수영복·장비 분리 AI 불러오는 중... (최초 1회, 약 16MB)';
+  try {
+    const seg = await getMultiSeg();
+    if (note) note.textContent = '머리 / 얼굴·몸 피부 / 수영복·슈트 / 바다 영역 분석 중...';
+    // 먼저 가볍게 물빛을 덜어낸 프리뷰를 넣어 수중 인식률 극대화!
+    const c = mk();
+    const k = Math.min(1, 512 / Math.max(it.img.width, it.img.height));
+    const sw = c.width = Math.max(32, Math.round(it.img.width * k));
+    const sh = c.height = Math.max(32, Math.round(it.img.height * k));
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(it.img, 0, 0, sw, sh);
+    const pim = cx.getImageData(0, 0, sw, sh);
+    const pd = pim.data;
+    for (let i = 0; i < pd.length; i += 4) {
+      const r = pd[i] / 255, g = pd[i + 1] / 255, b = pd[i + 2] / 255;
+      const l = 0.299 * r + 0.587 * g + 0.114 * b;
+      const rr = clamp(r * 1.65 + (g - r) * 0.25, 0, 1);
+      const gg = clamp(g * 1.02, 0, 1);
+      const bb = clamp(b * 0.90, 0, 1);
+      const ct = 0.22;
+      pd[i] = Math.round(clamp(rr + ct * (rr - l)) * 255);
+      pd[i + 1] = Math.round(clamp(gg + ct * (gg - l)) * 255);
+      pd[i + 2] = Math.round(clamp(bb + ct * (bb - l)) * 255);
+    }
+    cx.putImageData(pim, 0, 0);
+    const res = seg.segment(c);
+    const masks = res.confidenceMasks || [];
+    if (masks.length >= 6) {
+      const mw = masks[0].width, mh = masks[0].height, n = mw * mh;
+      const mHair = masks[1].getAsFloat32Array();
+      const mBody = masks[2].getAsFloat32Array();
+      const mFace = masks[3].getAsFloat32Array();
+      const mCloth = masks[4].getAsFloat32Array();
+      const mOther = masks[5].getAsFloat32Array();
+      const skin = new Float32Array(n);
+      const hair = new Float32Array(n);
+      const cloth = new Float32Array(n);
+      const gear = new Float32Array(n);
+      let skinSum = 0;
+      for (let i = 0; i < n; i++) {
+        const s = clamp(mBody[i] + mFace[i], 0, 1);
+        skin[i] = s;
+        hair[i] = clamp(mHair[i], 0, 1);
+        cloth[i] = clamp(mCloth[i], 0, 1);
+        gear[i] = clamp(mOther[i], 0, 1);
+        if (s > 0.35) skinSum++;
+      }
+      masks.forEach(m => { try { m.close(); } catch (_) {} });
+      it.semMask = {
+        w: mw, h: mh,
+        skin: featherMask(skin, mw, mh, 1),
+        hair: featherMask(hair, mw, mh, 1),
+        cloth: featherMask(cloth, mw, mh, 1),
+        gear: featherMask(gear, mw, mh, 1),
+        skinPct: +(skinSum / n * 100).toFixed(1),
+      };
+      return it.semMask;
+    }
+  } catch (err) {
+    console.warn('multiSeg unavailable, continuing depth-only', err);
+  }
+  return null;
+}
+
+// 비생성형 6클래스 + Depth 바다 색복원 (회색빛 0% · G채널 디테일 잠금 · 패턴/기포 100% 보존)
 function applyDepthRestore(im, depthMap, B, options = {}) {
-  const { top = 0, fullH = im.height, strength = 0.85, cobalt = 0.90 } = options;
+  const { top = 0, fullH = im.height, semMask = null, cobalt = 0.94, skinPower = 0.92 } = options;
   const d = im.data, W = im.width, H = im.height;
   const mw = depthMap.w, mh = depthMap.h, mv = depthMap.v;
-  const sampD = (x, y) => {
-    const fx = clamp(x / W * mw - 0.5, 0, mw - 1.001);
-    const fy = clamp(y / fullH * mh - 0.5, 0, mh - 1.001);
-    const a = fx | 0, b = fy | 0, u = fx - a, t = fy - b, j = b * mw + a;
-    return (mv[j] * (1 - u) + mv[j + 1] * u) * (1 - t) + (mv[j + mw] * (1 - u) + mv[j + mw + 1] * u) * t;
+  const samp = (arr, sw, sh, x, y) => {
+    const fx = clamp(x / W * sw - 0.5, 0, sw - 1.001);
+    const fy = clamp(y / fullH * sh - 0.5, 0, sh - 1.001);
+    const a = fx | 0, b = fy | 0, u = fx - a, t = fy - b, j = b * sw + a;
+    return (arr[j] * (1 - u) + arr[j + 1] * u) * (1 - t) + (arr[j + sw] * (1 - u) + arr[j + sw + 1] * u) * t;
   };
   const scurve = (x, k) => clamp(x + k * (x - 0.5) * (1 - Math.abs(2 * x - 1)), 0, 1);
 
-  for (let i = 0; i < d.length; i += 4) {
-    const px = (i / 4) % W, py = (i / 4 / W) | 0;
-    const dist = sampD(px, py + top);
-    let r = d[i] / 255, g = d[i + 1] / 255, b = d[i + 2] / 255;
+  // 저주파 G·R·B 블러 버퍼 (피부 영역에서만 JPEG 블록 노이즈 없이 매끈한 색 정보만 추출!)
+  const gRaw = new Float32Array(W * H);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) gRaw[p] = d[i + 1] / 255;
+  const gSmooth = featherMask(gRaw, W, H, 2);
 
-    // 1. 블랙 포인트는 무너뜨리지 않으면서 뿌연 물안개만 제거 (약한 12% 블랙 앵커)
-    const lum0 = 0.299 * r + 0.587 * g + 0.114 * b;
-    const blackAnchor = clamp((0.18 - lum0) / 0.18, 0, 1);
-    r = clamp(r - 0.006 * blackAnchor, 0, 1);
-    g = clamp(g - 0.008 * blackAnchor, 0, 1);
-    b = clamp(b - 0.004 * blackAnchor, 0, 1);
+  for (let i = 0, p = 0; i < d.length; i += 4, p++) {
+    const px = p % W, py = (p / W) | 0;
+    const dist = samp(mv, mw, mh, px, py + top);
+    const r0 = d[i] / 255, g0 = d[i + 1] / 255, b0 = d[i + 2] / 255;
+    const lum0 = 0.299 * r0 + 0.587 * g0 + 0.114 * b0;
+    // 노이즈 제일 적은 G채널 고주파 디테일 잠금! (화질 깨짐 0%)
+    const gDet = g0 - gSmooth[p];
 
-    // 2. 먼 바다·밝은 수면: 청록 막 걷어 내고 짙고 투명한 코발트 블루! (분홍끼 0%)
-    const waterScore = clamp((g - r - 0.04) / 0.18, 0, 1) * clamp((b - r - 0.07) / 0.20, 0, 1) * clamp((lum0 - 0.07) / 0.18, 0, 1);
-    const midBoost = clamp(1 - Math.abs(lum0 - 0.42) / 0.52, 0.38, 1);
-    const farW = clamp(0.45 + 0.55 * dist, 0, 1);
-    const wm = waterScore * midBoost * farW * cobalt;
-    r *= (1 - 0.54 * wm);
-    g *= (1 - 0.13 * wm);
-    b = clamp(b * (1 + 0.19 * wm) + 0.022 * wm, 0, 1);
+    // 6클래스 시맨틱 가중치
+    let mSkin = 0, mHair = 0, mCloth = 0, mGear = 0;
+    if (semMask) {
+      mSkin = samp(semMask.skin, semMask.w, semMask.h, px, py + top);
+      mHair = samp(semMask.hair, semMask.w, semMask.h, px, py + top);
+      mCloth = samp(semMask.cloth, semMask.w, semMask.h, px, py + top);
+      mGear = samp(semMask.gear, semMask.w, semMask.h, px, py + top);
+    }
+    const mPerson = clamp(mSkin + mHair + mCloth + mGear, 0, 1);
 
-    // 3. 가까운 피사체(사람·앞쪽 산호): Depth 근거리 마스크로 청록 막만 걷고 자연스러운 따뜻함 복원
-    const near = Math.pow(clamp((0.46 - dist) / 0.46, 0, 1), 1.4);
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const skinLum = clamp((lum - 0.11) / 0.15, 0, 1) * clamp((0.62 - lum) / 0.24, 0, 1);
-    const nw = near * skinLum * strength;
-    if (nw > 0.005) {
-      r = clamp(r + nw * Math.max(0, g - r) * 1.15, 0, 1);
-      g = clamp(g * (1 - nw * 0.08), 0, 1);
-      b = clamp(b - nw * Math.max(0, b - g) * 0.45, 0, 1);
+    // 1. 회색빛 0% 블랙 앵커 (검은 슈트·오리발·산호 그늘은 진짜 까맣고 쫀득하게!)
+    let r = clamp((r0 - 0.008) / 0.992, 0, 1);
+    let g = clamp((g0 - 0.009) / 0.991, 0, 1);
+    let b = clamp((b0 - 0.005) / 0.995, 0, 1);
+
+    // 2. 바다·수면: 회색·청록 막 싹 걷고 짙고 투명한 코발트 블루! (사람 영역은 보호!)
+    const isWater = clamp((g0 - r0 - 0.03) / 0.16, 0, 1) * clamp((b0 - r0 - 0.05) / 0.18, 0, 1) * clamp((lum0 - 0.08) / 0.16, 0, 1);
+    const isSand = clamp((lum0 - 0.42) / 0.24, 0, 1) * clamp(1 - (b0 - r0) / 0.28, 0, 1) * (1 - mPerson);
+    const midBoost = clamp(1 - Math.abs(lum0 - 0.42) / 0.50, 0.42, 1);
+    const farW = clamp(0.55 + 0.45 * dist, 0, 1);
+    const wm = isWater * midBoost * farW * (1 - 0.96 * mPerson) * (1 - 0.7 * isSand) * cobalt;
+    r *= (1 - 0.56 * wm);
+    g *= (1 - 0.14 * wm);
+    b = clamp(b * (1 + 0.21 * wm) + 0.020 * wm, 0, 1);
+
+    // 3. 모래 (밝은 해저): 청록 막 빼고 깨끗한 중립~따뜻한 모래빛!
+    if (isSand > 0.02) {
+      r = clamp(r + isSand * Math.max(0, g - r) * 0.65, 0, 1);
+      b = clamp(b - isSand * Math.max(0, b - g) * 0.35, 0, 1);
     }
 
-    // 4. 하단 산호 암부: 까만색은 유지하되 바위 결이 뭉개지지 않게 미세 리프트
-    const coralToe = clamp((0.20 - lum0) / 0.20, 0, 1) * clamp((lum0 - 0.02) / 0.06, 0, 1);
-    r = clamp(r + 0.018 * coralToe, 0, 1);
-    g = clamp(g + 0.026 * coralToe, 0, 1);
-    b = clamp(b + 0.042 * coralToe, 0, 1);
+    // 4. 산호·바위 (어두운 배경): 뿌연 회색 없이 네이비-산호 대비 선명하게!
+    const isCoral = clamp((0.24 - lum0) / 0.20, 0, 1) * clamp((lum0 - 0.035) / 0.06, 0, 1) * (1 - mPerson);
+    if (isCoral > 0.01) {
+      r = clamp(r + 0.016 * isCoral, 0, 1);
+      g = clamp(g + 0.020 * isCoral, 0, 1);
+      b = clamp(b + 0.036 * isCoral, 0, 1);
+    }
 
-    // 5. 쫀득한 S-커브 대비 (뿌연 느낌 제거 + 패턴·기포 100% 보존)
-    r = scurve(r, 0.22);
-    g = scurve(g, 0.19);
-    b = scurve(b, 0.17);
+    // 5. 몸·얼굴 피부 (6클래스로 정확히 잡은 피부만! 머리·수영복·장비 제외!)
+    if (mSkin > 0.02) {
+      const sBaseG = clamp(gSmooth[p] * (1 + 0.24 * mSkin), 0, 1);
+      const targetR = clamp(sBaseG * 1.03 + 0.026, 0, 1);
+      const targetB = clamp(sBaseG * 0.95, 0, 1);
+      const sw = mSkin * skinPower * (1 - mHair * 0.92);
+      // G채널 디테일 재결합 -> JPEG 블록 노이즈 증폭 0%!
+      r = clamp(r * (1 - sw) + (targetR + gDet) * sw, 0, 1);
+      g = clamp(g * (1 - sw * 0.65) + (sBaseG + gDet) * (sw * 0.65), 0, 1);
+      b = clamp(b * (1 - sw * 0.52) + (targetB + gDet) * (sw * 0.52), 0, 1);
+    }
 
-    // 밝은 수면 분홍끼 물리적 차단
-    if (lum0 > 0.42 && g > 0.25) {
+    // 6. 머리(1)·검은 슈트/수영복(4)·장비(5): 무늬 100% 보존 + 어두운 톤 깔끔한 딥 블랙!
+    const darkGear = clamp(mHair + mGear, 0, 1) * clamp((0.28 - lum0) / 0.16, 0, 1);
+    if (darkGear > 0.02) {
+      const dk = 1 - darkGear * 0.16;
+      r *= dk; g *= dk; b *= dk;
+    }
+
+    // 7. 회색빛 0% 크리스프 S-커브 대비
+    r = scurve(r, 0.25);
+    g = scurve(g, 0.21);
+    b = scurve(b, 0.19);
+
+    // 밝은 수면 분홍끼 원천 차단
+    if (lum0 > 0.42 && g > 0.25 && mSkin < 0.15) {
       const sCap = clamp((lum0 - 0.42) / 0.22, 0, 1);
       const maxR = g * 0.72;
       if (r > maxR) r = r * (1 - sCap) + maxR * sCap;
@@ -1230,7 +1377,7 @@ function renderPhoto() {
   if (!it || !it.srcIm) return;
   const edited = new ImageData(new Uint8ClampedArray(it.srcIm.data), it.srcIm.width, it.srcIm.height);
   if (it.useDepth && it.depthMap) {
-    applyDepthRestore(edited, it.depthMap, it.depthBackscatter || [0.22, 0.48, 0.68], { top: 0, fullH: edited.height });
+    applyDepthRestore(edited, it.depthMap, it.depthBackscatter || [0.22, 0.48, 0.68], { top: 0, fullH: edited.height, semMask: it.semMask || null });
   } else {
     processImage(edited, it.params, it.stats, it.local, { top: 0, fullH: edited.height });
   }
@@ -1391,10 +1538,13 @@ if ($('depth-run')) {
     $('depth-run').disabled = true;
     try {
       await computeDepthMap(it);
+      const sem = await computeSemanticMask(it);
       it.useDepth = true;
       $('depth-run').setAttribute('aria-pressed', 'true');
       markPreset('photo-presets', 'data-preset', null);
-      $('depth-note').textContent = '✨ 거리 기반 색복원 완료! (원본 패턴 100% 보존 · 다시 누르면 해제)';
+      $('depth-note').textContent = sem
+        ? `✨ 영역별 바다 복원 완료! (피부 ${sem.skinPct}% 분리 · 머리·수영복·장비 보호 · 다시 누르면 해제)`
+        : '✨ 거리 기반 바다 복원 완료! (원본 패턴 100% 보존 · 다시 누르면 해제)';
       clearReadyPhotoLink();
       renderPhoto();
     } catch (err) {
@@ -1487,7 +1637,7 @@ async function exportPhoto(it) {
     x.drawImage(img, 0, t, W, h, 0, 0, W, h);
     const im = x.getImageData(0, 0, W, h);
     if (it.useDepth && it.depthMap) {
-      applyDepthRestore(im, it.depthMap, it.depthBackscatter || [0.22, 0.48, 0.68], { top: t, fullH: H });
+      applyDepthRestore(im, it.depthMap, it.depthBackscatter || [0.22, 0.48, 0.68], { top: t, fullH: H, semMask: it.semMask || null });
     } else {
       processImage(im, params, stats, local, { top: t, fullH: H });
     }
