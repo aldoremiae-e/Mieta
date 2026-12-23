@@ -669,6 +669,12 @@ label.s input[type=range] {
           <p class="depth-note" id="depth-note">피부·머리·수영복·장비·바다·모래·산호를 각각 따로 보정해요! (무료 · 서버 전송 0% · 화질 손실 없음)</p>
         </div>
 
+        <div class="depth-box">
+          <button class="btn btn-full depth-btn" id="v1-run" type="button" aria-pressed="false">🌊 코발트 선명 (AI · V1)</button>
+          <p class="depth-note" id="v1-note">AI가 바랜 물빛을 되찾고 코발트·선명까지 한 번에! (서버 전송 0% · 화질 그대로 · 최초 1회 모델 4.4MB)</p>
+          <p class="depth-note" style="font-size:10.5px;opacity:.72;">AI 모델: WaterNet · MIT License © tnwei/waternet · Li et al. 2019</p>
+        </div>
+
         <details class="paint-box" id="paint-box">
           <summary><span>🎨 손가락 부분 보정 (피부 · 수영복/장비)</span></summary>
           <div class="paint-inner">
@@ -1587,6 +1593,19 @@ function renderPhoto() {
   pending = false;
   const it = currentItem();
   if (!it || !it.srcIm) return;
+  if (it.useV1 && it.v1Canvas) {
+    vx.imageSmoothingEnabled = true;
+    vx.imageSmoothingQuality = 'high';
+    vx.clearRect(0, 0, view.width, view.height);
+    vx.drawImage(it.v1Canvas, 0, 0, view.width, view.height);
+    if (it.paint) {
+      const pim = vx.getImageData(0, 0, view.width, view.height);
+      applyLocalPaint(pim, it, { top: 0, fullH: pim.height });
+      vx.putImageData(pim, 0, 0);
+    }
+    setSplitVar('photo-stage', splitRatio);
+    return;
+  }
   const edited = new ImageData(new Uint8ClampedArray(it.srcIm.data), it.srcIm.width, it.srcIm.height);
   if (it.useDepth && it.depthMap) {
     applyDepthRestore(edited, it.depthMap, it.depthBackscatter || [0.22, 0.48, 0.68], { top: 0, fullH: edited.height, semMask: it.semMask || null });
@@ -1631,6 +1650,12 @@ async function showPhoto(idx) {
       $('depth-note').textContent = it.useDepth
         ? 'AI 거리 기반 복원 적용 중! (다시 누르면 일반 스타일로 전환)'
         : '가까운 사람·산호는 따뜻하게, 먼 바다는 코발트 블루로! (서버 전송 0% · 첫 회 모델 ~25MB)';
+    }
+    if ($('v1-run')) {
+      $('v1-run').setAttribute('aria-pressed', String(!!it.useV1));
+      $('v1-note').textContent = it.useV1
+        ? `🌊 코발트 선명 V1 적용 중! (원본 해상도 그대로 · 다시 누르면 해제)`
+        : V1_DEFAULT_NOTE;
     }
     $('photo-empty').hidden = true;
     $('photo-work').hidden = false;
@@ -1725,7 +1750,9 @@ $('photo-presets').onclick = e => {
   if (!btn || !it || busy) return;
   const preset = btn.getAttribute('data-preset');
   it.useDepth = false;
+  it.useV1 = false;
   if ($('depth-run')) $('depth-run').setAttribute('aria-pressed', 'false');
+  if ($('v1-run')) $('v1-run').setAttribute('aria-pressed', 'false');
   it.preset = preset;
   it.params = recommendParams(it.stats, it.local, preset);
   syncSliders(it.params);
@@ -1750,6 +1777,8 @@ if ($('depth-run')) {
     busy = true;
     $('depth-run').disabled = true;
     try {
+      it.useV1 = false;
+      if ($('v1-run')) $('v1-run').setAttribute('aria-pressed', 'false');
       await computeDepthMap(it);
       const sem = await computeSemanticMask(it);
       it.useDepth = true;
@@ -1773,6 +1802,10 @@ if ($('depth-run')) {
 $('reset-btn').onclick = () => {
   const it = currentItem();
   if (!it) return;
+  it.useV1 = false;
+  it.useDepth = false;
+  if ($('v1-run')) $('v1-run').setAttribute('aria-pressed', 'false');
+  if ($('depth-run')) $('depth-run').setAttribute('aria-pressed', 'false');
   it.preset = 'natural';
   it.params = recommendParams(it.stats, it.local, 'natural');
   syncSliders(it.params);
@@ -1895,6 +1928,18 @@ async function exportPhoto(it) {
     const x = c.getContext('2d'); x.drawImage(img, 0, 0, c.width, c.height);
     stats = it.stats = analyzeData(x.getImageData(0, 0, c.width, c.height).data);
     local = it.local = buildLocalMap(img, W, H);
+  }
+  const baseName = it.file.name.replace(/\.[^.]*$/, '') + '_edit';
+  if (it.useV1 && it.v1Canvas && it.v1Canvas.width === W && it.v1Canvas.height === H) {
+    const outC = mk(); outC.width = W; outC.height = H;
+    const ox2 = outC.getContext('2d', { willReadFrequently: true });
+    ox2.drawImage(it.v1Canvas, 0, 0);
+    if (it.paint) {
+      const fim = ox2.getImageData(0, 0, W, H);
+      applyLocalPaint(fim, it, { top: 0, fullH: H });
+      ox2.putImageData(fim, 0, 0);
+    }
+    return { name: baseName + '.jpg', blob: await new Promise((ok, no) => outC.toBlob(b => b ? ok(b) : no(), 'image/jpeg', 0.96)) };
   }
   const params = it.params || recommendParams(stats, local, it.preset || 'natural');
   const full = big ? null : Object.assign(mk(), { width: W, height: H });
@@ -2072,6 +2117,596 @@ $('save-ready').onclick = () => {
 
 $('save').onclick = () => currentItem() && savePhotos([currentItem()], false);
 $('all').onclick = () => savePhotos(list, true);
+
+
+// ============================================================
+// 🌊 코발트 선명 V1 — WaterNet(MIT) ONNX + 코발트 커브 + CRISP V1 (구역 분리 없음)
+// WaterNet (ONNX conversion) — MIT License
+// Copyright (c) 2022 tnwei (https://github.com/tnwei/waternet)
+// Based on: Li et al., "An Underwater Image Enhancement Benchmark Dataset and Beyond", IEEE TIP 2019.
+// ============================================================
+const V1_ORT_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.19.2/dist/';
+const V1_MODEL_URLS = ['./waternet.onnx', 'https://aldoremiae-e.github.io/Mieta/waternet.onnx'];
+const V1_DEFAULT_NOTE = 'AI가 바랜 물빛을 되찾고 코발트·선명까지 한 번에! (서버 전송 0% · 화질 그대로 · 최초 1회 모델 4.4MB)';
+let v1OrtPromise = null;
+let v1SessPromise = null;
+
+function v1GetOrt() {
+  if (window.ort) {
+    window.ort.env.wasm.wasmPaths = V1_ORT_CDN;
+    return Promise.resolve(window.ort);
+  }
+  if (!v1OrtPromise) {
+    v1OrtPromise = new Promise((ok, no) => {
+      const s = document.createElement('script');
+      s.src = V1_ORT_CDN + 'ort.min.js';
+      s.async = true;
+      s.onload = () => {
+        window.ort.env.wasm.wasmPaths = V1_ORT_CDN;
+        ok(window.ort);
+      };
+      s.onerror = () => { v1OrtPromise = null; no(new Error('onnxruntime-web 스크립트를 불러오지 못했어요.')); };
+      document.head.appendChild(s);
+    });
+  }
+  return v1OrtPromise;
+}
+
+function v1GetSession(onDownload) {
+  if (v1SessPromise) return v1SessPromise;
+  v1SessPromise = (async () => {
+    const ort = await v1GetOrt();
+    let buf = null, lastErr = null;
+    for (const url of V1_MODEL_URLS) {
+      try {
+        if (onDownload) onDownload();
+        const res = await fetch(url, { mode: 'cors' });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        buf = new Uint8Array(await res.arrayBuffer());
+        break;
+      } catch (e) { lastErr = e; }
+    }
+    if (!buf) throw lastErr || new Error('waternet.onnx를 불러오지 못했어요.');
+    if (buf.length < 1000000) throw new Error('waternet.onnx 파일이 올바르지 않아요.');
+    const sess = await ort.InferenceSession.create(buf, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' });
+    return sess;
+  })().catch(e => { v1SessPromise = null; throw e; });
+  return v1SessPromise;
+}
+
+// --- 기본 수학 유틸 ---
+function v1Refl(i, n) {
+  if (n <= 1) return 0;
+  const m = 2 * n - 2;
+  let p = i % m;
+  if (p < 0) p += m;
+  return p < n ? p : m - p;
+}
+function v1BoxMean(src, W, H, r) {
+  const N = W * H, out = new Float32Array(N), tmp = new Float32Array(N), win = 2 * r + 1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += src[row + v1Refl(k, W)];
+    for (let x = 0; x < W; x++) {
+      tmp[row + x] = sum / win;
+      sum += src[row + v1Refl(x + r + 1, W)] - src[row + v1Refl(x - r, W)];
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let sum = 0;
+    for (let k = -r; k <= r; k++) sum += tmp[v1Refl(k, H) * W + x];
+    for (let y = 0; y < H; y++) {
+      out[y * W + x] = sum / win;
+      sum += tmp[v1Refl(y + r + 1, H) * W + x] - tmp[v1Refl(y - r, H) * W + x];
+    }
+  }
+  return out;
+}
+function v1BoxBlur3(src, W, H, r) {
+  let a = src;
+  const b = new Float32Array(W * H), win = 2 * r + 1;
+  for (let pass = 0; pass < 3; pass++) {
+    for (let y = 0; y < H; y++) {
+      const row = y * W;
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += a[row + v1Refl(k, W)];
+      for (let x = 0; x < W; x++) {
+        b[row + x] = sum / win;
+        sum += a[row + v1Refl(x + r + 1, W)] - a[row + v1Refl(x - r, W)];
+      }
+    }
+    for (let x = 0; x < W; x++) {
+      let sum = 0;
+      for (let k = -r; k <= r; k++) sum += b[v1Refl(k, H) * W + x];
+      for (let y = 0; y < H; y++) {
+        a[y * W + x] = sum / win;
+        sum += b[v1Refl(y + r + 1, H) * W + x] - b[v1Refl(y - r, H) * W + x];
+      }
+    }
+  }
+  return a;
+}
+function v1GaussSmall(src, W, H, sigma, radius, out) {
+  const k = new Float32Array(2 * radius + 1);
+  let ks = 0;
+  for (let i = -radius; i <= radius; i++) { k[i + radius] = Math.exp(-(i * i) / (2 * sigma * sigma)); ks += k[i + radius]; }
+  for (let i = 0; i < k.length; i++) k[i] /= ks;
+  const tmp = new Float32Array(W * H);
+  const taps = 2 * radius + 1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let t = 0; t < taps; t++) s += k[t] * src[row + v1Refl(x + t - radius, W)];
+      tmp[row + x] = s;
+    }
+  }
+  out = out || new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      let s = 0;
+      for (let t = 0; t < taps; t++) s += k[t] * tmp[v1Refl(y + t - radius, H) * W + x];
+      out[row + x] = s;
+    }
+  }
+  return out;
+}
+function v1MinRect(src, W, H, w, h, out, tmp) {
+  const rw = (w - 1) >> 1, rh = (h - 1) >> 1;
+  for (let y = 0; y < H; y++) {
+    const row = y * W;
+    for (let x = 0; x < W; x++) {
+      let m = Infinity;
+      for (let k = -rw; k <= rw; k++) { const v = src[row + v1Refl(x + k, W)]; if (v < m) m = v; }
+      tmp[row + x] = m;
+    }
+  }
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      let m = Infinity;
+      for (let k = -rh; k <= rh; k++) { const v = tmp[v1Refl(y + k, H) * W + x]; if (v < m) m = v; }
+      out[y * W + x] = m;
+    }
+  }
+}
+
+// --- WaterNet 전처리: WB / Gamma / CLAHE(Lab-L) ---
+function v1RgbToLab8(r, g, b, linLut, out) {
+  const R = linLut[r], G = linLut[g], B = linLut[b];
+  const X = (0.412453 * R + 0.357580 * G + 0.180423 * B) / 0.950456;
+  const Y = 0.212671 * R + 0.715160 * G + 0.072169 * B;
+  const Z = (0.019334 * R + 0.119193 * G + 0.950227 * B) / 1.088754;
+  const f = t => t > 0.008856451679 ? Math.cbrt(t) : 7.787037037 * t + 16 / 116;
+  const fx = f(X), fy = f(Y), fz = f(Z);
+  out[0] = Math.round((116 * fy - 16) * 255 / 100);
+  out[1] = Math.round(500 * (fx - fy)) + 128;
+  out[2] = Math.round(200 * (fy - fz)) + 128;
+}
+function v1Lab8ToRgb(L8, a8, b8) {
+  const L = L8 * 100 / 255;
+  const fy = (L + 16) / 116, fx = fy + (a8 - 128) / 500, fz = fy - (b8 - 128) / 200;
+  const inv = t => t > 0.206896552 ? t * t * t : (t - 16 / 116) / 7.787037037;
+  const X = inv(fx) * 0.950456, Y = inv(fy), Z = inv(fz) * 1.088754;
+  const R = 3.240479 * X - 1.537150 * Y - 0.498535 * Z;
+  const G = -0.969256 * X + 1.875991 * Y + 0.041556 * Z;
+  const B = 0.055648 * X - 0.204043 * Y + 1.057311 * Z;
+  const enc = c => c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
+  return [Math.round(clamp(enc(R), 0, 1) * 255), Math.round(clamp(enc(G), 0, 1) * 255), Math.round(clamp(enc(B), 0, 1) * 255)];
+}
+function v1Clahe(L, W, H) {
+  const TX = 8, TY = 8, HS = 256;
+  const tw = Math.ceil(W / TX), th = Math.ceil(H / TY);
+  const tileArea = tw * th;
+  const thresh = Math.max(0.1 * tileArea / HS, 1.0);
+  const threshI = Math.floor(thresh);
+  const luts = new Float32Array(TX * TY * HS);
+  const hist = new Int32Array(HS);
+  for (let ty = 0; ty < TY; ty++) {
+    for (let tx = 0; tx < TX; tx++) {
+      hist.fill(0);
+      for (let yy = 0; yy < th; yy++) {
+        const sy = v1Refl(ty * th + yy, H);
+        const row = sy * W;
+        for (let xx = 0; xx < tw; xx++) {
+          const sx = v1Refl(tx * tw + xx, W);
+          hist[L[row + sx]]++;
+        }
+      }
+      let clipped = 0;
+      for (let i = 0; i < HS; i++) {
+        if (hist[i] > threshI) { clipped += hist[i] - threshI; hist[i] = threshI; }
+      }
+      if (clipped > 0) {
+        const redist = Math.floor(clipped / HS);
+        let resid = clipped - redist * HS;
+        if (redist > 0) for (let i = 0; i < HS; i++) hist[i] += redist;
+        if (resid > 0) {
+          const step = Math.max(Math.floor(HS / resid), 1);
+          for (let i = 0; i < HS && resid > 0; i += step, resid--) hist[i]++;
+        }
+      }
+      const base = (ty * TX + tx) * HS;
+      let cum = 0;
+      for (let i = 0; i < HS; i++) {
+        cum += hist[i];
+        luts[base + i] = Math.min(255, Math.max(0, cum * (HS - 1) / tileArea));
+      }
+    }
+  }
+  const out = new Uint8Array(W * H);
+  const xs = new Float32Array(W), xfA = new Float32Array(W), x0A = new Int32Array(W), x1A = new Int32Array(W);
+  for (let x = 0; x < W; x++) {
+    const v = (x + 0.5) / tw - 0.5;
+    let x0 = Math.floor(v);
+    let xf = clamp(v - x0, 0, 1);
+    if (x0 < 0) { x0 = 0; xf = 0; }
+    if (x0 > TX - 1) { x0 = TX - 1; xf = 0; }
+    x0A[x] = x0; x1A[x] = Math.min(x0 + 1, TX - 1); xfA[x] = xf;
+  }
+  for (let y = 0; y < H; y++) {
+    const v = (y + 0.5) / th - 0.5;
+    let y0 = Math.floor(v);
+    let yf = clamp(v - y0, 0, 1);
+    if (y0 < 0) { y0 = 0; yf = 0; }
+    if (y0 > TY - 1) { y0 = TY - 1; yf = 0; }
+    const y1 = Math.min(y0 + 1, TY - 1);
+    const row = y * W;
+    const b00 = y0 * TX * HS, b10 = y1 * TX * HS;
+    for (let x = 0; x < W; x++) {
+      const lv = L[row + x];
+      const i00 = b00 + x0A[x] * HS + lv, i01 = b00 + x1A[x] * HS + lv;
+      const i10 = b10 + x0A[x] * HS + lv, i11 = b10 + x1A[x] * HS + lv;
+      const top = luts[i00] + (luts[i01] - luts[i00]) * xfA[x];
+      const bot = luts[i10] + (luts[i11] - luts[i10]) * xfA[x];
+      out[row + x] = Math.round(clamp(top + (bot - top) * yf, 0, 255));
+    }
+  }
+  return out;
+}
+function v1Preprocess(lr, nw, nh) {
+  const n = nw * nh;
+  const sums = new Float64Array(3);
+  for (let i = 0, p = 0; i < lr.length; i += 4, p++) { sums[0] += lr[i]; sums[1] += lr[i + 1]; sums[2] += lr[i + 2]; }
+  const maxpix = Math.max(sums[0], sums[1], sums[2]);
+  const wb = new Uint8Array(n * 3);
+  const hist = new Uint32Array(256);
+  for (let c = 0; c < 3; c++) {
+    const ratio = maxpix / sums[c];
+    const q = 0.005 * ratio;
+    hist.fill(0);
+    for (let p = 0; p < n; p++) hist[lr[p * 4 + c]]++;
+    const orderStat = k => {
+      let acc = 0;
+      for (let v = 0; v < 256; v++) { acc += hist[v]; if (acc > k) return v; }
+      return 255;
+    };
+    const qlerp = pos => {
+      const k0 = Math.floor(pos), k1 = Math.min(n - 1, k0 + 1), f = pos - k0;
+      return orderStat(k0) + f * (orderStat(k1) - orderStat(k0));
+    };
+    const lo = Math.max(0, qlerp(q * (n - 1)));
+    const hi = Math.min(255, qlerp((1 - q) * (n - 1)));
+    const range = Math.max(1e-6, hi - lo);
+    for (let p = 0; p < n; p++) {
+      const v = lr[p * 4 + c];
+      const cl = Math.min(hi, Math.max(lo, v));
+      wb[p * 3 + c] = Math.trunc(clamp((cl - lo) * 255 / range, 0, 255));
+    }
+  }
+  const gLut = new Uint8Array(256);
+  for (let v = 0; v < 256; v++) gLut[v] = Math.trunc(clamp(255 * Math.pow(v / 255, 0.7), 0, 255));
+  const gc = new Uint8Array(n * 3);
+  for (let p = 0; p < n; p++) {
+    gc[p * 3] = gLut[lr[p * 4]];
+    gc[p * 3 + 1] = gLut[lr[p * 4 + 1]];
+    gc[p * 3 + 2] = gLut[lr[p * 4 + 2]];
+  }
+  const linLut = new Float32Array(256);
+  for (let v = 0; v < 256; v++) {
+    const c = v / 255;
+    linLut[v] = c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  }
+  const Lc = new Uint8Array(n), ac = new Uint8Array(n), bc = new Uint8Array(n);
+  const lab = [0, 0, 0];
+  for (let p = 0; p < n; p++) {
+    v1RgbToLab8(lr[p * 4], lr[p * 4 + 1], lr[p * 4 + 2], linLut, lab);
+    Lc[p] = lab[0]; ac[p] = lab[1]; bc[p] = lab[2];
+  }
+  const Lh = v1Clahe(Lc, nw, nh);
+  const ce = new Uint8Array(n * 3);
+  for (let p = 0; p < n; p++) {
+    const rgb = v1Lab8ToRgb(Lh[p], ac[p], bc[p]);
+    ce[p * 3] = rgb[0]; ce[p * 3 + 1] = rgb[1]; ce[p * 3 + 2] = rgb[2];
+  }
+  return { wb, gc, ce };
+}
+
+// --- bicubic (Catmull-Rom, a=-0.75) 3채널 업스케일 ---
+function v1CubicWeights(t) {
+  const a = -0.75, at = Math.abs(t);
+  if (at <= 1) return (a + 2) * at * at * at - (a + 3) * at * at + 1;
+  if (at < 2) return a * at * at * at - 5 * a * at * at + 8 * a * at - 4 * a;
+  return 0;
+}
+function v1ResizeBicubic(src, sw, sh, dw, dh) {
+  // src: 3 Float32Array (R,G,B) of sw*sh -> returns 3 Float32Array of dw*dh
+  const tmp = [new Float32Array(sh * dw), new Float32Array(sh * dw), new Float32Array(sh * dw)];
+  const xs = new Float32Array(dw), x0s = new Int32Array(dw);
+  for (let dx = 0; dx < dw; dx++) {
+    const sx = (dx + 0.5) * sw / dw - 0.5;
+    const x0 = Math.floor(sx);
+    x0s[dx] = x0; xs[dx] = sx - x0;
+  }
+  for (let c = 0; c < 3; c++) {
+    const s = src[c], o = tmp[c];
+    for (let y = 0; y < sh; y++) {
+      const row = y * sw, orow = y * dw;
+      for (let dx = 0; dx < dw; dx++) {
+        const x0 = x0s[dx], t = xs[dx];
+        let acc = 0;
+        for (let k = -1; k <= 2; k++) {
+          const xi = Math.min(sw - 1, Math.max(0, x0 + k));
+          acc += v1CubicWeights(k - t) * s[row + xi];
+        }
+        o[orow + dx] = acc;
+      }
+    }
+  }
+  const out = [new Float32Array(dw * dh), new Float32Array(dw * dh), new Float32Array(dw * dh)];
+  const ys = new Float32Array(dh), y0s = new Int32Array(dh);
+  for (let dy = 0; dy < dh; dy++) {
+    const sy = (dy + 0.5) * sh / dh - 0.5;
+    const y0 = Math.floor(sy);
+    y0s[dy] = y0; ys[dy] = sy - y0;
+  }
+  for (let c = 0; c < 3; c++) {
+    const s = tmp[c], o = out[c];
+    for (let dy = 0; dy < dh; dy++) {
+      const y0 = y0s[dy], t = ys[dy], orow = dy * dw;
+      const wy = [v1CubicWeights(-1 - t), v1CubicWeights(0 - t), v1CubicWeights(1 - t), v1CubicWeights(2 - t)];
+      const r0 = Math.min(sh - 1, Math.max(0, y0 - 1)) * dw;
+      const r1 = Math.min(sh - 1, Math.max(0, y0)) * dw;
+      const r2 = Math.min(sh - 1, Math.max(0, y0 + 1)) * dw;
+      const r3 = Math.min(sh - 1, Math.max(0, y0 + 2)) * dw;
+      for (let x = 0; x < dw; x++) {
+        o[orow + x] = wy[0] * s[r0 + x] + wy[1] * s[r1 + x] + wy[2] * s[r2 + x] + wy[3] * s[r3 + x];
+      }
+    }
+  }
+  return out;
+}
+
+// --- 코발트 커브 (funie-onnx/scripts/cobalt_grade.py와 동일) ---
+function v1Cobalt(r, g, b, N) {
+  for (let i = 0; i < N; i++) {
+    let xr = clamp((r[i] / 255 - 0.02) / 0.98, 0, 1);
+    let xg = clamp((g[i] / 255 - 0.02) / 0.98, 0, 1);
+    let xb = clamp((b[i] / 255 - 0.02) / 0.98, 0, 1);
+    const r2 = Math.pow(xr, 1.75) * 0.80 + 0.045 * Math.pow(1 - xr, 3);
+    const g2 = 0.88 * xg + 0.04 * (1 - xg) * (1 - xg);
+    const b2 = (1 - Math.pow(1 - xb, 1.5) * 0.95) * 0.97;
+    r[i] = Math.floor(clamp(r2 * 255 + 0.5, 0, 255));
+    g[i] = Math.floor(clamp(g2 * 255 + 0.5, 0, 255));
+    b[i] = Math.floor(clamp(b2 * 255 + 0.5, 0, 255));
+  }
+}
+
+// --- CRISP V1 (휘도 비율 곱셈 · 하이브리드 768용으로 보정한 V1 파라미터) ---
+function v1Crisp(r, g, b, W, H) {
+  const N = W * H;
+  const bp = 5.5, dehaze = 0.18, clarity = 1.0, sharp = 1.2, edgeThresh = 9.0, rCool = 0.10;
+  const luma = new Float32Array(N);
+  for (let i = 0; i < N; i++) luma[i] = 0.299 * r[i] + 0.587 * g[i] + 0.114 * b[i];
+  // 1) 블랙 포인트
+  const Lnew = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const l = luma[i];
+    const toe = clamp(1 - l / 145, 0, 1), floor = clamp((l - 5) / 18, 0, 1);
+    Lnew[i] = Math.max(l - bp * toe * floor, 0);
+  }
+  // 2) 디헤이즈 (미세 침식 + 부드러운 안개 지도)
+  const Lmin = new Float32Array(N), tmp = new Float32Array(N), Lmin2 = new Float32Array(N);
+  v1MinRect(luma, W, H, 13, 9, Lmin, tmp);
+  v1MinRect(luma, W, H, 9, 13, Lmin2, tmp);
+  for (let i = 0; i < N; i++) if (Lmin2[i] < Lmin[i]) Lmin[i] = Lmin2[i];
+  const haze = v1BoxBlur3(Lmin, W, H, 20);
+  const invDen = 1 / (1 - dehaze * 0.45);
+  for (let i = 0; i < N; i++) {
+    const l = luma[i];
+    const mid = clamp((l - 18) / 40, 0, 1) * clamp((230 - l) / 45, 0, 1);
+    Lnew[i] = (Lnew[i] - dehaze * haze[i] * mid) * invDen;
+  }
+  // 3) 엣지 게이트용 그래디언트 (Sobel)
+  const gmag = new Float32Array(N);
+  for (let y = 0; y < H; y++) {
+    const r0 = v1Refl(y - 1, H) * W, r1 = y * W, r2 = v1Refl(y + 1, H) * W;
+    for (let x = 0; x < W; x++) {
+      const xm = v1Refl(x - 1, W), xp = v1Refl(x + 1, W);
+      const gx = (luma[r0 + xp] - luma[r0 + xm]) + 2 * (luma[r1 + xp] - luma[r1 + xm]) + (luma[r2 + xp] - luma[r2 + xm]);
+      const gy = (luma[r2 + xm] - luma[r0 + xm]) + 2 * (luma[r2 + x] - luma[r0 + x]) + (luma[r2 + xp] - luma[r0 + xp]);
+      gmag[r1 + x] = Math.sqrt(gx * gx + gy * gy);
+    }
+  }
+  // 4) Clarity (중간 스케일 + 게이트)
+  const lg = gmag.slice();
+  v1BoxBlur3(lg, W, H, 6);
+  const Lmid = v1BoxBlur3(Lnew.slice(), W, H, 9);
+  for (let i = 0; i < N; i++) {
+    const cg = clamp((lg[i] - 2) / 16, 0.20, 1);
+    const md = Math.tanh((Lnew[i] - Lmid[i]) / 15) * 15;
+    Lnew[i] = Lnew[i] + clarity * md * cg;
+  }
+  // 5) 노이즈 안 뜨는 엣지 선명도
+  const eg = new Float32Array(N), egB = new Float32Array(N);
+  for (let i = 0; i < N; i++) eg[i] = clamp((gmag[i] - edgeThresh) / 18, 0, 1);
+  v1GaussSmall(eg, W, H, 0.7, 2, egB);
+  const Lfine = v1GaussSmall(Lnew, W, H, 1.0, 3);
+  for (let i = 0; i < N; i++) {
+    const fd = Math.max(-11, Math.min(11, Lnew[i] - Lfine[i]));
+    Lnew[i] = Math.min(255, Math.max(0, Lnew[i] + sharp * fd * egB[i]));
+  }
+  // 6) 휘도 비율 곱셈 (색조 보존) + 열린 바다 R 미세 쿨링
+  const outR = new Float32Array(N), outG = new Float32Array(N), outB = new Float32Array(N);
+  for (let i = 0; i < N; i++) {
+    const l = luma[i];
+    let ratio = Lnew[i] / Math.max(l, 1);
+    ratio = Math.min(1.48, Math.max(0.68, ratio));
+    let rr = r[i] * ratio, gg = g[i] * ratio, bb = b[i] * ratio;
+    const fnr = rr / 255, fng = gg / 255, fnb = bb / 255;
+    const wm = clamp((fnb - fnr - 0.18) / 0.25, 0, 1) * clamp((fng - fnr - 0.06) / 0.18, 0, 1) * clamp((Lnew[i] - 30) / 40, 0, 1);
+    rr *= (1 - rCool * wm);
+    outR[i] = Math.round(clamp(rr, 0, 255));
+    outG[i] = Math.round(clamp(gg, 0, 255));
+    outB[i] = Math.round(clamp(bb, 0, 255));
+  }
+  return [outR, outG, outB];
+}
+
+// --- 전체 파이프라인: 원본 해상도 그대로 결과 캔버스 생성 ---
+async function computeV1Result(it, setNote) {
+  const img = it.img || await loadImg(it.file);
+  const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
+  const long = Math.max(W, H), s = Math.min(1, 768 / long);
+  const nw = Math.max(16, Math.round(W * s)), nh = Math.max(16, Math.round(H * s));
+
+  if (setNote) setNote('AI 모델 준비 중... (최초 1회 4.4MB 내려받아요)');
+  const sess = await v1GetSession(() => setNote && setNote('AI 모델(waternet.onnx · 4.4MB) 내려받는 중...'));
+  await new Promise(r => setTimeout(r, 30));
+
+  if (setNote) setNote('바다 색 분석 중... (WaterNet AI)');
+  await new Promise(r => setTimeout(r, 20));
+  const lc = mk(); lc.width = nw; lc.height = nh;
+  const lx = lc.getContext('2d', { willReadFrequently: true });
+  lx.imageSmoothingEnabled = true; lx.imageSmoothingQuality = 'high';
+  lx.drawImage(img, 0, 0, nw, nh);
+  const lr = lx.getImageData(0, 0, nw, nh).data;
+  const n = nw * nh;
+  const { wb, gc, ce } = v1Preprocess(lr, nw, nh);
+  const tRgb = new Float32Array(n * 3), tWb = new Float32Array(n * 3), tCe = new Float32Array(n * 3), tGc = new Float32Array(n * 3);
+  for (let p = 0; p < n; p++) {
+    tRgb[p] = lr[p * 4] / 255; tRgb[n + p] = lr[p * 4 + 1] / 255; tRgb[2 * n + p] = lr[p * 4 + 2] / 255;
+    tWb[p] = wb[p * 3] / 255; tWb[n + p] = wb[p * 3 + 1] / 255; tWb[2 * n + p] = wb[p * 3 + 2] / 255;
+    tCe[p] = ce[p * 3] / 255; tCe[n + p] = ce[p * 3 + 1] / 255; tCe[2 * n + p] = ce[p * 3 + 2] / 255;
+    tGc[p] = gc[p * 3] / 255; tGc[n + p] = gc[p * 3 + 1] / 255; tGc[2 * n + p] = gc[p * 3 + 2] / 255;
+  }
+  const ort = await v1GetOrt();
+  const shape = [1, 3, nh, nw];
+  const out = await sess.run({
+    rgb: new ort.Tensor('float32', tRgb, shape),
+    wb: new ort.Tensor('float32', tWb, shape),
+    ce: new ort.Tensor('float32', tCe, shape),
+    gc: new ort.Tensor('float32', tGc, shape),
+  });
+  const o = out.out.data;
+  await new Promise(r => setTimeout(r, 20));
+
+  if (setNote) setNote('원본 해상도 그대로 디테일 합성 중...');
+  await new Promise(r => setTimeout(r, 20));
+  // LR 비율 필드 (WaterNet 출력 / 입력)
+  const rLR = new Float32Array(n), gLR = new Float32Array(n), bLR = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    const ir = lr[p * 4], ig = lr[p * 4 + 1], ib = lr[p * 4 + 2];
+    rLR[p] = (clamp(o[p], 0, 1) * 255 + 4) / (ir + 4);
+    gLR[p] = (clamp(o[n + p], 0, 1) * 255 + 4) / (ig + 4);
+    bLR[p] = (clamp(o[2 * n + p], 0, 1) * 255 + 4) / (ib + 4);
+  }
+  const ratio = v1ResizeBicubic([rLR, gLR, bLR], nw, nh, W, H);
+
+  // 원본 풀해상도 픽셀
+  const fc = mk(); fc.width = W; fc.height = H;
+  const fx = fc.getContext('2d', { willReadFrequently: true });
+  fx.drawImage(img, 0, 0, W, H);
+  const orig = fx.getImageData(0, 0, W, H).data;
+  const N = W * H;
+
+  // guided filter (휘도 가이드)
+  if (setNote) setNote('원본 디테일 보존 합성 중...');
+  await new Promise(r => setTimeout(r, 20));
+  const guide = new Float32Array(N);
+  for (let i = 0, p = 0; i < N; i++, p += 4) guide[i] = (0.299 * orig[p] + 0.587 * orig[p + 1] + 0.114 * orig[p + 2]) / 255;
+  const guideB = v1GaussSmall(guide, W, H, 1.0, 3);
+  const eps = 2e-3;
+  for (let c = 0; c < 3; c++) {
+    const p = ratio[c];
+    const meanI = v1BoxMean(guideB, W, H, 6);
+    const meanP = v1BoxMean(p, W, H, 6);
+    const Ip = new Float32Array(N);
+    for (let i = 0; i < N; i++) Ip[i] = guideB[i] * p[i];
+    const meanIp = v1BoxMean(Ip, W, H, 6);
+    const a = new Float32Array(N), b = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const mi = meanI[i], mp = meanP[i];
+      const ai = (meanIp[i] - mi * mp) / (mi * mi + eps);
+      a[i] = ai; b[i] = mp - ai * mi;
+    }
+    const meanA = v1BoxMean(a, W, H, 6), meanB = v1BoxMean(b, W, H, 6);
+    for (let i = 0; i < N; i++) p[i] = meanA[i] * guideB[i] + meanB[i];
+  }
+  // 원본 * 비율 → 코발트 커브
+  const outR = new Float32Array(N), outG = new Float32Array(N), outB = new Float32Array(N);
+  for (let i = 0, p = 0; i < N; i++, p += 4) {
+    outR[i] = Math.floor(clamp(orig[p] * ratio[0][i], 0, 255));
+    outG[i] = Math.floor(clamp(orig[p + 1] * ratio[1][i], 0, 255));
+    outB[i] = Math.floor(clamp(orig[p + 2] * ratio[2][i], 0, 255));
+  }
+  ratio.length = 0;
+
+  if (setNote) setNote('코발트 커브 + 선명 보정 중...');
+  await new Promise(r => setTimeout(r, 20));
+  v1Cobalt(outR, outG, outB, N);
+  const fin = v1Crisp(outR, outG, outB, W, H);
+  const im = new ImageData(W, H);
+  const d = im.data;
+  for (let i = 0, p = 0; i < N; i++, p += 4) {
+    d[p] = fin[0][i]; d[p + 1] = fin[1][i]; d[p + 2] = fin[2][i]; d[p + 3] = 255;
+  }
+  const canvas = mk(); canvas.width = W; canvas.height = H;
+  canvas.getContext('2d').putImageData(im, 0, 0);
+  return canvas;
+}
+
+if ($('v1-run')) {
+  $('v1-run').onclick = async () => {
+    const it = currentItem();
+    if (!it || busy) return;
+    const note = $('v1-note');
+    const setNote = t => { if (note) note.textContent = t; };
+    if (it.useV1) {
+      it.useV1 = false;
+      $('v1-run').setAttribute('aria-pressed', 'false');
+      setNote(V1_DEFAULT_NOTE);
+      markPreset('photo-presets', 'data-preset', it.preset);
+      clearReadyPhotoLink();
+      queueRender();
+      return;
+    }
+    busy = true;
+    $('v1-run').disabled = true;
+    const t0 = performance.now();
+    try {
+      if (!it.v1Canvas) it.v1Canvas = await computeV1Result(it, setNote);
+      it.useV1 = true;
+      it.useDepth = false;
+      if ($('depth-run')) $('depth-run').setAttribute('aria-pressed', 'false');
+      $('v1-run').setAttribute('aria-pressed', 'true');
+      markPreset('photo-presets', 'data-preset', null);
+      clearReadyPhotoLink();
+      renderPhoto();
+      const sec = ((performance.now() - t0) / 1000).toFixed(1);
+      it.v1Sec = sec;
+      setNote(`✨ 코발트 선명 완료! (${sec}초 · 원본 해상도 그대로 · 다시 누르면 해제)`);
+      say(`🌊 코발트 선명 V1 적용 완료! (${sec}초)`);
+    } catch (err) {
+      console.warn('v1 failed', err);
+      setNote('AI 모델을 불러오지 못했어요. 공개 링크(사파리/크롬)에서 다시 시도해 주세요.');
+    } finally {
+      $('v1-run').disabled = false;
+      busy = false;
+    }
+  };
+}
 
 // ============================================================
 // 영상 보정 로직 (DOM video + 타임아웃 + 다중 프레임 분석 + 진짜 안개 보정 3D LUT)
