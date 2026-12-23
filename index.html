@@ -2496,7 +2496,7 @@ function v1Cobalt(r, g, b, N) {
 // --- CRISP V1 (휘도 비율 곱셈 · 하이브리드 768용으로 보정한 V1 파라미터) ---
 function v1Crisp(r, g, b, W, H) {
   const N = W * H;
-  const bp = 5.5, dehaze = 0.18, clarity = 1.0, sharp = 1.2, edgeThresh = 9.0, rCool = 0.10;
+  const bp = 5.5, dehaze = 0.18, clarity = 0.98, sharp = 1.18, edgeThresh = 10.0, rCool = 0.10;
   const luma = new Float32Array(N);
   for (let i = 0; i < N; i++) luma[i] = 0.299 * r[i] + 0.587 * g[i] + 0.114 * b[i];
   // 1) 블랙 포인트
@@ -2568,7 +2568,7 @@ function v1Crisp(r, g, b, W, H) {
 async function computeV1Result(it, setNote) {
   const img = it.img || await loadImg(it.file);
   const W = img.naturalWidth || img.width, H = img.naturalHeight || img.height;
-  const long = Math.max(W, H), s = Math.min(1, 768 / long);
+  const long = Math.max(W, H), s = Math.min(1, 512 / long);
   const nw = Math.max(16, Math.round(W * s)), nh = Math.max(16, Math.round(H * s));
 
   if (setNote) setNote('AI 모델 준비 중... (최초 1회 4.4MB 내려받아요)');
