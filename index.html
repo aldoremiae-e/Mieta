@@ -2686,7 +2686,8 @@ if ($('v1-run')) {
     $('v1-run').disabled = true;
     const t0 = performance.now();
     try {
-      if (!it.v1Canvas) it.v1Canvas = await computeV1Result(it, setNote);
+      const cached = !!it.v1Canvas;
+      if (!cached) it.v1Canvas = await computeV1Result(it, setNote);
       it.useV1 = true;
       it.useDepth = false;
       if ($('depth-run')) $('depth-run').setAttribute('aria-pressed', 'false');
@@ -2694,10 +2695,15 @@ if ($('v1-run')) {
       markPreset('photo-presets', 'data-preset', null);
       clearReadyPhotoLink();
       renderPhoto();
-      const sec = ((performance.now() - t0) / 1000).toFixed(1);
-      it.v1Sec = sec;
-      setNote(`✨ 코발트 선명 완료! (${sec}초 · 원본 해상도 그대로 · 다시 누르면 해제)`);
-      say(`🌊 코발트 선명 V1 적용 완료! (${sec}초)`);
+      if (cached) {
+        setNote('🌊 코발트 선명 V1 적용 중! (원본 해상도 그대로 · 다시 누르면 해제)');
+        say('🌊 코발트 선명 V1 다시 켰어요!');
+      } else {
+        const sec = ((performance.now() - t0) / 1000).toFixed(1);
+        it.v1Sec = sec;
+        setNote(`✨ 코발트 선명 완료! (${sec}초 · 원본 해상도 그대로 · 다시 누르면 해제)`);
+        say(`🌊 코발트 선명 V1 적용 완료! (${sec}초)`);
+      }
     } catch (err) {
       console.warn('v1 failed', err);
       setNote('AI 모델을 불러오지 못했어요. 공개 링크(사파리/크롬)에서 다시 시도해 주세요.');
